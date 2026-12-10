@@ -628,6 +628,7 @@ SO(ovr_SubmitFrame) {
             uint64_t f = lay + 56 + 16ull * e;
             float fov[4] = { getf(f + 8), getf(f + 12), getf(f), getf(f + 4) };   /* left right up down */
             xr_set_layer_fov(e, fov);
+            { float rq[4], rp[3]; get_pose_standing(lay + 88 + 28ull * e, rq, rp); xr_set_layer_pose(e, rq, rp); }
             g_vr.eye_tex[e] = GA(ch->tex[idx]); memcpy(g_vr.eye_bounds[e], b, 16);
             xr_submit(e, GA(ch->tex[idx]), b);
         }

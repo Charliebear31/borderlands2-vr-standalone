@@ -139,6 +139,7 @@ extern TouchState g_touch;
 int ovr_runtime_on(void);
 extern volatile int g_vr_recenter;                     /* 1: the game sees an Oculus runtime (BL2VR_OVR) */
 void xr_set_layer_fov(int eye, const float tan_lrud[4]);   /* FOV the next submitted eye was rendered with */
+void xr_set_layer_pose(int eye, const float q[4], const float p[3]);   /* pose it was rendered with (standing space) */
 void xr_haptic(int hand, float amplitude, float frequency);  /* 0 stops */
 /* LibOVR quad layers (loading screens): set before the frame's eyes are submitted; pose is
  * quat x y z w + pos x y z in standing space, or relative to the head when head_locked */

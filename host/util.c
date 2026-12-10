@@ -3,6 +3,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 void host_fatal(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt);
@@ -11,8 +12,17 @@ void host_fatal(const char *fmt, ...) {
     exit(1);
 }
 
+/* Quest: every line starts with the seconds since the first log line ("[  12.34] "), to see
+ * where startup time goes (the game's own Launch.log only opens ~25 s in). */
 void host_log(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt);
+#ifdef __ANDROID__
+    static double t0 = -1;
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    double t = ts.tv_sec + ts.tv_nsec * 1e-9;
+    if (t0 < 0) t0 = t;
+    fprintf(stderr, "[%7.2f] ", t - t0);
+#endif
     vfprintf(stderr, fmt, ap); fprintf(stderr, "\n");
     va_end(ap); fflush(stderr);
 }

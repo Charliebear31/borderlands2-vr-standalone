@@ -746,8 +746,35 @@ static void read_controllers(XrTime t) {
     }
 }
 
+/* ---- frame end on a helper thread (BL2VR_ASYNC_END, default 1) ----
+ * Ending a frame means waiting for its copy, and the copy is queued behind the whole frame's GPU
+ * work: done on the game's rendering thread, CPU and GPU took turns (2026-12-10 profile: the
+ * rendering thread waited 55% of the time in vkWaitForFences, the game thread 70% for it; 17 fps
+ * with the GPU 75% busy). Releasing the images before the copy has finished broke the picture
+ * (COPY_WAIT=0, 2026-12-08), so the helper waits for the copy, then releases the images, ends the
+ * frame and begins the next one (xrWaitFrame, xrBeginFrame, views, controllers), while the
+ * rendering thread already builds the next frame. The views sent are the poses the game rendered
+ * with (ovrLayerEyeFov RenderPose, xr_set_layer_pose), as LibOVR does, so a frame that the helper
+ * begins after the game read its pose still shows in the right place. */
+static int async_end = -1;
+static pthread_mutex_t fin_mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t fin_cv = PTHREAD_COND_INITIALIZER;
+static int fin_job, fin_started;
+static XrCompositionLayerProjectionView fin_pv[2];
+static void fin_wait(void) {
+    pthread_mutex_lock(&fin_mx);
+    while (fin_job) pthread_cond_wait(&fin_cv, &fin_mx);
+    pthread_mutex_unlock(&fin_mx);
+}
+static int fin_busy(void) { pthread_mutex_lock(&fin_mx); int b = fin_job; pthread_mutex_unlock(&fin_mx); return b; }
+
+static int frame_begin_inner(void);
 int xr_frame_begin(void) {
     if (!xs || xfailed) return 0;
+    if (fin_busy()) return 1;                          /* the helper ends this frame and begins the next */
+    return frame_begin_inner();
+}
+static int frame_begin_inner(void) {
     pthread_mutex_lock(&xmx);
     poll_events();
     if (!xrunning) { pthread_mutex_unlock(&xmx); return 0; }
@@ -843,8 +870,41 @@ static void shot_write(int bgra) {
 static uint64_t sub_tex[2]; static float sub_b[2][4];
 static float lay_fov[2][4]; static int lay_fov_set[2];
 void xr_set_layer_fov(int eye, const float t[4]) { memcpy(lay_fov[eye & 1], t, 16); lay_fov_set[eye & 1] = 1; }
+/* the pose the game rendered this eye with (ovrLayerEyeFov RenderPose, in standing space) */
+static XrPosef lay_pose[2]; static int lay_pose_set[2];
+void xr_set_layer_pose(int eye, const float q[4], const float p[3]) {
+    float n = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    if (!(n > 0.9f && n < 1.1f)) { lay_pose_set[eye & 1] = 0; return; }   /* not a rotation: not given */
+    XrPosef *o = &lay_pose[eye & 1];
+    o->orientation.x = q[0]; o->orientation.y = q[1]; o->orientation.z = q[2]; o->orientation.w = q[3];
+    o->position.x = p[0]; o->position.y = p[1]; o->position.z = p[2];
+    lay_pose_set[eye & 1] = 1;
+}
+static void end_frame(XrCompositionLayerProjectionView *pv, int ok);
+static void *fin_main(void *u) {
+    (void)u;
+    for (;;) {
+        pthread_mutex_lock(&fin_mx);
+        while (!fin_job) pthread_cond_wait(&fin_cv, &fin_mx);
+        pthread_mutex_unlock(&fin_mx);
+        pvkWaitForFences(vkd, 1, &cfence, VK_TRUE, 1000000000ull);
+        pthread_mutex_lock(&xmx);
+        dev_lock();
+        for (int e = 0; e < 2; e++) { XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO }; pxrReleaseSwapchainImage(eyes[e].sc, &ri); }
+        dev_unlock();
+        end_frame(fin_pv, 1);                          /* in_frame = 0 */
+        pthread_mutex_unlock(&xmx);
+        frame_begin_inner();                           /* the next frame: waits for its display slot */
+        pthread_mutex_lock(&fin_mx);
+        fin_job = 0;
+        pthread_cond_broadcast(&fin_cv);
+        pthread_mutex_unlock(&fin_mx);
+    }
+    return 0;
+}
 int xr_submit(int eye, uint64_t tex, const float bounds[4]) {
     if (!xi || xfailed) return 0;
+    fin_wait();                                        /* the last frame's end (and this frame's begin) are done */
     pthread_mutex_lock(&xmx);
     if (!xs && !session_start(tex)) { xfailed = 1; host_log("xr: no session: the picture stays off the headset"); pthread_mutex_unlock(&xmx); return 0; }
     if (!in_frame) { pthread_mutex_unlock(&xmx); return 0; }
@@ -852,7 +912,7 @@ int xr_submit(int eye, uint64_t tex, const float bounds[4]) {
     if (!(got[0] && got[1])) { pthread_mutex_unlock(&xmx); return 1; }
 
     XrCompositionLayerProjectionView pv[2];
-    int ok = fstate.shouldRender && views_ok;
+    int ok = fstate.shouldRender && views_ok, defer = 0;
     VkImage src[2]; VkImageLayout slay[2]; VkImageCreateInfo sci[2]; uint32_t x0[2], y0[2], w[2], h[2];
     uint32_t ow[2] = { 0, 0 }, oh[2] = { 0, 0 };          /* upscaled size (0: plain copy) */
     for (int e = 0; ok && e < 2; e++) {
@@ -964,15 +1024,37 @@ int xr_submit(int eye, uint64_t tex, const float bounds[4]) {
          * before the command buffer is reused next frame (cbuf_busy). */
         static int copy_wait = -1;
         if (copy_wait < 0) { const char *cw = getenv("BL2VR_COPY_WAIT"); copy_wait = cw ? atoi(cw) : 1; host_log("xr: copy wait %d", copy_wait); }
-        if (copy_wait || shot_pending == 2 || nqlay) pvkWaitForFences(vkd, 1, &cfence, VK_TRUE, 1000000000ull);
-        else cbuf_busy = 1;
-        quads_release();
-        if (shot_pending == 2) { shot_write(0); shot_pending = 0; }
+        if (async_end < 0) { const char *ae = getenv("BL2VR_ASYNC_END"); async_end = ae ? atoi(ae) : 1; host_log("xr: frame end on a helper thread %d", async_end); }
+        /* the helper ends plain frames; screenshots and quad layers keep the waited path */
+        defer = async_end && shot_pending != 2 && !nqlay && lay_pose_set[0] && lay_pose_set[1];
+        if (defer && !fin_started) {
+            pthread_t t;
+            if (pthread_create(&t, 0, fin_main, 0) == 0) { pthread_detach(t); fin_started = 1; host_log("xr: frame-end helper started"); }
+            else { async_end = 0; defer = 0; }
+        }
+        if (!defer) {
+            if (copy_wait || shot_pending == 2 || nqlay) pvkWaitForFences(vkd, 1, &cfence, VK_TRUE, 1000000000ull);
+            else cbuf_busy = 1;
+            quads_release();
+            if (shot_pending == 2) { shot_write(0); shot_pending = 0; }
+        }
         for (int e = 0; e < 2; e++) {
-            XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
-            pxrReleaseSwapchainImage(eyes[e].sc, &ri);
+            if (!defer) { XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO }; pxrReleaseSwapchainImage(eyes[e].sc, &ri); }
             pv[e].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW; pv[e].next = 0;
             pv[e].pose = views[e].pose; pv[e].fov = game_fov;
+            /* the pose the game rendered with; logged against the located view the first times */
+            if (lay_pose_set[e]) {
+                static int said;
+                if (said < 6) {
+                    said++;
+                    XrPosef a = views[e].pose, b = lay_pose[e];
+                    float dx = a.position.x - b.position.x, dy = a.position.y - b.position.y, dz = a.position.z - b.position.z;
+                    float dot = fabsf(a.orientation.x * b.orientation.x + a.orientation.y * b.orientation.y + a.orientation.z * b.orientation.z + a.orientation.w * b.orientation.w);
+                    host_log("xr: eye %d render pose vs located view: %.1f mm, %.2f deg", e, sqrtf(dx * dx + dy * dy + dz * dz) * 1000.0,
+                             2.0 * acos(fminf(dot, 1.f)) * 57.2958);
+                }
+                if (async_end) pv[e].pose = lay_pose[e];
+            }
             if (lay_fov_set[e]) {                          /* LibOVR layer: the FOV the game rendered this eye with */
                 pv[e].fov.angleLeft = -atanf(lay_fov[e][0]); pv[e].fov.angleRight = atanf(lay_fov[e][1]);
                 pv[e].fov.angleUp = atanf(lay_fov[e][2]); pv[e].fov.angleDown = -atanf(lay_fov[e][3]);
@@ -985,6 +1067,22 @@ int xr_submit(int eye, uint64_t tex, const float bounds[4]) {
         static int first = 1;
         if (first) { first = 0; host_log("xr: first frame on the headset (eye region %ux%u at %u,%u)", w[0], h[0], x0[0], y0[0]); }
     }
+    if (ok && defer) {                                 /* the helper waits for the copy and ends the frame */
+        memcpy(fin_pv, pv, sizeof fin_pv);
+        pthread_mutex_lock(&fin_mx);
+        fin_job = 1;
+        pthread_cond_broadcast(&fin_cv);
+        pthread_mutex_unlock(&fin_mx);
+        pthread_mutex_unlock(&xmx);
+        return 1;
+    }
+    end_frame(pv, ok);
+    pthread_mutex_unlock(&xmx);
+    return 1;
+}
+
+/* xrEndFrame with the eyes (ok) and any quad layers; called with xmx held */
+static void end_frame(XrCompositionLayerProjectionView *pv, int ok) {
     XrCompositionLayerProjection pl = { XR_TYPE_COMPOSITION_LAYER_PROJECTION };
     pl.space = xspace; pl.viewCount = 2; pl.views = pv;
     /* BL2VR_SHARPEN=0|1|2 (launcher, default 1): the compositor's sharpening (1 normal, 2 quality),
@@ -1008,14 +1106,13 @@ int xr_submit(int eye, uint64_t tex, const float bounds[4]) {
     if (!xr_ok(pxrEndFrame(xs, &ei), "xrEndFrame") && pl.next) { sharpen = 0; host_log("xr: sharpening off (frame refused)"); }
     dev_unlock();
     in_frame = 0;
-    pthread_mutex_unlock(&xmx);
-    return 1;
 }
 
 /* a frame without an eye layer (shims_ovr.c: the game submitted only quads, or nothing, while
  * loading): copy the quads and end the frame with them alone */
 int xr_end_quads_only(void) {
     if (!xi || xfailed || !xs) return 0;
+    fin_wait();
     pthread_mutex_lock(&xmx);
     if (!in_frame) { pthread_mutex_unlock(&xmx); return 0; }
     nqlay = 0;
@@ -1058,5 +1155,6 @@ int xr_end_quads_only(void) { return 0; }
 int xr_frame_begin(void) { return 0; }
 int xr_submit(int eye, uint64_t tex, const float bounds[4]) { (void)eye; (void)tex; (void)bounds; return 0; }
 void xr_set_layer_fov(int eye, const float t[4]) { (void)eye; (void)t; }
+void xr_set_layer_pose(int eye, const float q[4], const float p[3]) { (void)eye; (void)q; (void)p; }
 void xr_haptic(int hand, float amplitude, float frequency) { (void)hand; (void)amplitude; (void)frequency; }
 #endif
