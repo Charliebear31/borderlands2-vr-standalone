@@ -56,7 +56,7 @@ Expect about 22-27 fps in a level on a Quest 2. The first launch takes longer; l
 
 ## Problems
 
-- **The two eyes look swapped or wrong:** VR Settings, turn off "Smooth edges (FXAA)", or press "Best for Quest 2". Version 0.4 turns FXAA off for everyone once.
+- **The two eyes look swapped or wrong (reported once on a Quest 3 with "Best for Quest 3"):** press "Best for Quest 2" in VR Settings, and please send `log.txt` from `Android/data/com.bl2vrport.borderlands2vr/files` in an issue.
 - **The launcher closes by itself:** open it again. The Play page then says where the reason was saved: `Android/data/com.bl2vrport.borderlands2vr/files/launcher-crash.txt`. Please attach that file, and `steam-log.txt` from the same folder if you were downloading, to an issue on this page.
 - **The game is slow or blurry:** lower "Render scale" a little and keep the Upscaler on. Settings take effect the next time the game starts.
 

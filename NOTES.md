@@ -617,4 +617,10 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   - DepotDownloader progress callbacks wrapped (they run on its threads).
   To reproduce: Check and repair from Steam on the headset with the saved sign-in, watch logcat
   bl2vr-steam and AndroidRuntime.
-- README: "Problems" section (swapped eyes -> FXAA off; where the crash/steam logs are).
+- README: "Problems" section (swapped eyes -> FXAA off; where the crash/steam logs are).- Tested on the Quest 2 (0.4 build): whole Quest 3 preset + FXAA=True -> eyes fine (user) and both eye
+  shots normal. FXAA is NOT the cause; change reverted (Q3 preset FXAA True again, no migration).
+  The first-frame log on the Quest 2 with that preset: eye 0 region 0,0, eye 1 region 1464,0 of one
+  2904x1584 texture, plain copy, fov L-54 R40 / L-40 R54: correct. The swap is Quest 3 hardware only:
+  ask the reporter for log.txt (README Problems asks for it).
+- Steam "Check and repair" with the saved sign-in on 0.4: CONNECTING -> DONE in 8 s, no crash,
+  steam-log.txt written. The reported disappearance (fresh download) is not reproduced.

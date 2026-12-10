@@ -76,12 +76,6 @@ public class LauncherActivity extends Activity {
         hookCrashes();
         defaults(s, isQuest3() ? 3 : 2);
         load();
-        /* 0.4: FXAA off once for everyone who had the 0.3 Quest 3 preset (see defaults) */
-        if (!"1".equals(s.get("BL2VR_FIX_04"))) {
-            s.put("ini [SystemSettings] FXAA", "False");
-            s.put("BL2VR_FIX_04", "1");
-            save();
-        }
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         // background: the launcher's own design until the game is found, then the game's own key art
@@ -502,7 +496,7 @@ public class LauncherActivity extends Activity {
         choice("Upscaler: picture size on the headset (0 off; use with a lower render scale)", "BL2VR_UPSCALE", new String[] { "0", "0.90", "1.0", "1.2" }, "x");
         choice("Draw distance (objects far away)", "ini [SystemSettings] MaxDrawDistanceScale", new String[] { "0.60", "0.75", "0.90", "1.0" }, "x");
         choice("Black outline width (game: 2.0)", "BL2VR_OUTLINE", new String[] { "1.0", "1.4", "1.7", "2.0" }, "");
-        toggle("Smooth edges (FXAA)", "ini [SystemSettings] FXAA", "Experimental: the PC game never uses it in VR, and it may make the two eyes look swapped. Turn it off if the picture looks wrong.", "True", "False");
+        toggle("Smooth edges (FXAA)", "ini [SystemSettings] FXAA", "Smooths jagged outlines and edges. Costs some GPU time.", "True", "False");
         page.addView(note("Settings take effect the next time the game starts."));
     }
 
@@ -546,10 +540,9 @@ public class LauncherActivity extends Activity {
         s.put("BL2VR_FFR", "0");   // foveation: slower on Quest 2 and black patches (NOTES.md), no launcher choice
         s.put("BL2VR_OUTLINE", q3 ? "2.0" : "1.4");
         s.put("ini [SystemSettings] MaxDrawDistanceScale", q3 ? "1.0" : "0.75");
-        /* FXAA off on both: Gearbox's own VR settings ([SystemSettingsPCVR]) always turn it off, and the
-         * 0.3 Quest 3 preset (the only one with FXAA on) was reported with the two eyes swapped
-         * (player, 2026-12-10; the Quest 2 preset on the same Quest 3 was fine) */
-        s.put("ini [SystemSettings] FXAA", "False");
+        /* FXAA: tested 2026-12-10 on the Quest 2 with the whole Quest 3 preset + FXAA: the eyes were
+         * fine, so FXAA is not the Quest 3 eye-swap report's cause */
+        s.put("ini [SystemSettings] FXAA", q3 ? "True" : "False");
         s.put("ini [SystemSettings] SkeletalMeshLODBias", q3 ? "0" : "1");
         s.put("ini [SystemSettings] ParticleLODBias", q3 ? "0" : "1");
         s.put("ini [SystemSettings] DynamicShadows", q3 ? "True" : "False");
