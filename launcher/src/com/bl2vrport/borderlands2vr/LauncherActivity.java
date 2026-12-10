@@ -476,6 +476,7 @@ public class LauncherActivity extends Activity {
             { "BL2VR_TWO_HAND", "Two-handed guns", "Put your left hand in front of the gun and squeeze left grip: the gun then aims along the line between your hands, steadier for long guns. Let go of grip to hold it one-handed again.", "1" },
             { "BL2VR_REAL_SCOPES", "Real sniper scopes", "A zoomed picture inside the scope instead of a flat 2D overlay.", "0" },
             { "BL2VR_MANUAL_RELOAD", "Manual reloading", "No automatic reloading, and reload by taking a magazine from your hip and bringing it to the gun.", "0" },
+            { "BL2VR_MULTIPLAYER", "Multiplayer", "Play Borderlands 2 VR together with friends.", "0" },   // locked: user 2026-12-10
         };
         for (String[] it : items) {
             boolean ready = it[3].equals("1");

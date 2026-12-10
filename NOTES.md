@@ -591,3 +591,9 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   ProteaAimArmsOffset / ProteaPlayerGunPitchOffsetInDegrees with getall (BL2VR_GRIP_CMD; env.txt must
   be on the headset before the game starts) and move the gun model, not the crosshair.
   BL2VR_HUD_OFFSET=i,x,y,z stays as a test option.
+- Launcher: "Multiplayer (coming soon)" added as a locked item at the end of Game Improvements
+  (user asked). BL2VR_MULTIPLAYER does nothing; the page forces it to 0 like the other locked items.
+- Crosshair offline: GD_Globals.General.Globals (Startup.upk) overrides ProteaFirstPersonHandOffset
+  to (0,0,0) (class default (10,0,0)); ArmsOffset (0,10,0), AimArmsOffset (-33,0,-3) are class
+  defaults. MotionControllerOculus etc. are only the controller meshes. Property reader:
+  scratchpad upkprops.py (export table + tagged properties; not in the repo yet).
