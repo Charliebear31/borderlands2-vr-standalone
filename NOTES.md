@@ -573,7 +573,8 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   7 copies of the bound scene colour/depth (UE3 scene colour/depth resolves for translucency,
   distortion, soft particles), 4 clears of other targets (folded into the next pass, not waste).
   The reopenings follow from in-pass copies Vulkan cannot do; no look-preserving cut found yet.
-- Menu pointer locked to one hand (user: works): the natives WillowPlayerController.SetLaserToHand_Left
+- Menu pointer locked to one hand (installed 2026-12-10 01:28; first report "stays on right" came
+  before the new build had run, so still to confirm, look for "laser: locked" in log.txt): the natives WillowPlayerController.SetLaserToHand_Left
   (0x14102fb50) / _Right (0x14102fb90) are registered from {name, fn} pairs at 0x141c5d0a0; before the
   game starts script_patch.c points the other hand's slot at the chosen one. BL2VR_LASER_HAND=right
   (default) | left | both (the game's own: last trigger pulled).
