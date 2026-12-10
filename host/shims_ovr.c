@@ -91,6 +91,18 @@ static void put_pose(uint64_t dst, const float q[4], const float p[3]) {
     for (int i = 0; i < 4; i++) putf(dst + 4 * i, qr[i]);
     for (int i = 0; i < 3; i++) putf(dst + 16 + 4 * i, pr[i]);
 }
+/* the inverse of put_pose: an ovrPosef in the game's tracking space -> standing space
+ * (q x y z w, p x y z), for quad layers the game places in its own space */
+static void get_pose_standing(uint64_t src, float q[4], float p[3]) {
+    float qg[4], pg[3];
+    for (int i = 0; i < 4; i++) qg[i] = getf(src + 4 * i);
+    for (int i = 0; i < 3; i++) pg[i] = getf(src + 16 + 4 * i);
+    float c = cosf(-rc_yaw), s = sinf(-rc_yaw);
+    float d[3] = { c * pg[0] - s * pg[2], pg[1], s * pg[0] + c * pg[2] };   /* transpose of put_pose's turn */
+    p[0] = d[0] + rc_pos[0]; p[1] = d[1] + (g_origin == 0 ? rc_pos[1] : 0.f); p[2] = d[2] + rc_pos[2];
+    float qy[4] = { 0, sinf(rc_yaw / 2), 0, cosf(rc_yaw / 2) };
+    qmul(qy, qg, q);
+}
 /* ovrPoseStatef (88 bytes): ThePose, 4 vectors (0), pad, double TimeInSeconds */
 static void put_pose_state(uint64_t dst, const float q[4], const float p[3], double t) {
     memset(GP(dst), 0, 88);
@@ -156,9 +168,47 @@ static void fill_tracking(uint64_t ts, double t) {
     two_hand(qr2);
     /* BL2VR_TWO_HAND_POSE=1: the left hand takes the gun's direction while holding (my own pose,
      * before the game's hold was used; off by default: the game's LeftHandIK places the hand) */
+    /* 2026-12-09: on by default. The user's real left hand could rest anywhere on the gun (hand drawn
+     * where the controller is); they want it like the B (crouch) pose: hand on the front grip, under
+     * the gun. So while holding, the left hand is reported at a fixed spot in the gun's frame
+     * (BL2VR_TWO_HAND_FWD m ahead of the right hand, default 0.24; _DOWN m below, default 0.05;
+     * _SIDE m to the right, default 0) with the gun's direction and a natural foregrip roll (_ROLL 0). */
     static int hand_pose = -1;
+    /* off by default again (user 2026-12-09: the snapped hand looked wrong; parked) */
     if (hand_pose < 0) { const char *e = getenv("BL2VR_TWO_HAND_POSE"); hand_pose = e && *e == '1'; }
     int left_follow = two_hand_holding && hand_pose;
+    static float gfwd = -1, gdown, gside, groll, gpitch, gyaw;
+    if (gfwd < 0) {
+        const char *e;
+        gfwd   = (e = getenv("BL2VR_TWO_HAND_FWD"))   ? (float)atof(e) : 0.24f;
+        gdown  = (e = getenv("BL2VR_TWO_HAND_DOWN"))  ? (float)atof(e) : 0.05f;
+        gside  = (e = getenv("BL2VR_TWO_HAND_SIDE"))  ? (float)atof(e) : 0.0f;
+        groll  = (e = getenv("BL2VR_TWO_HAND_ROLL"))  ? (float)atof(e) : 0.0f;
+        gpitch = (e = getenv("BL2VR_TWO_HAND_PITCH")) ? (float)atof(e) : 0.0f;
+        gyaw   = (e = getenv("BL2VR_TWO_HAND_YAW"))   ? (float)atof(e) : 0.0f;
+    }
+    /* live tuning (tests): <files>/grip.txt "fwd down side roll pitch yaw" (m, m, m, degrees), read every second */
+    {
+        static double next;
+        if (t >= next) {
+            next = t + 1.0;
+            const char *dir = getenv("DXVK_LOG_PATH");
+            char path[512];
+            if (dir && snprintf(path, sizeof path, "%s/grip.txt", dir) < (int)sizeof path) {
+                FILE *f = fopen(path, "r");
+                if (f) {
+                    float v[6];
+                    if (fscanf(f, "%f %f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6 &&
+                        (v[0] != gfwd || v[1] != gdown || v[2] != gside || v[3] != groll || v[4] != gpitch || v[5] != gyaw)) {
+                        gfwd = v[0]; gdown = v[1]; gside = v[2]; groll = v[3]; gpitch = v[4]; gyaw = v[5];
+                        host_log("ovr: grip.txt fwd %.3f down %.3f side %.3f roll %.0f pitch %.0f yaw %.0f",
+                                 (double)gfwd, (double)gdown, (double)gside, (double)groll, (double)gpitch, (double)gyaw);
+                    }
+                    fclose(f);
+                }
+            }
+        }
+    }
     for (int h = 0; h < 2; h++) {
         const float *g = g_touch.pose[h];
         float q[4] = { g[0], g[1], g[2], g[3] }, p[3] = { g[4], g[5], g[6] };
@@ -167,11 +217,18 @@ static void fill_tracking(uint64_t ts, double t) {
         if (h == 0 && left_follow) {
             /* the support hand on its side round the barrel: a roll about the hand's forward
              * axis (BL2VR_TWO_HAND_ROLL degrees, default 90; the user asked for "sideways") */
-            static float roll = 1e9f;
-            if (roll > 1e8f) { const char *e = getenv("BL2VR_TWO_HAND_ROLL"); roll = e ? (float)atof(e) : 90.f; }
-            float a = roll * 3.14159265f / 360.f, qz[4] = { 0, 0, sinf(a), cosf(a) }, r[4];
-            qmul(q, qz, r);
-            for (int i = 0; i < 4; i++) q[i] = r[i];
+            /* gun frame, then yaw (about +Y), pitch (about +X, positive = fingers up), roll (about -Z) */
+            const float k = 3.14159265f / 360.f;
+            float qy[4] = { 0, sinf(gyaw * k), 0, cosf(gyaw * k) }, qx[4] = { sinf(gpitch * k), 0, 0, cosf(gpitch * k) };
+            float qz[4] = { 0, 0, sinf(groll * k), cosf(groll * k) }, r[4];
+            qmul(q, qy, r);  for (int i = 0; i < 4; i++) q[i] = r[i];
+            qmul(q, qx, r);  for (int i = 0; i < 4; i++) q[i] = r[i];
+            qmul(q, qz, r);  for (int i = 0; i < 4; i++) q[i] = r[i];
+            /* snapped onto the front grip: right hand position + offset in the gun's frame (-Z forward, +Y up) */
+            const float *R = g_touch.pose[1] + 4;
+            float off[3] = { gside, -gdown, -gfwd }, w[3];
+            qrot(qr2, off, w);
+            p[0] = R[0] + w[0]; p[1] = R[1] + w[1]; p[2] = R[2] + w[2];
         }
         put_pose_state(ts + 96 + 88ull * h, q, p, t);
         M4(ts + 272 + 4ull * h) = g_touch.pose_ok[h] ? 3 : 0;
@@ -527,11 +584,36 @@ static int frame_open;
 SO(ovr_SubmitFrame) {
     uint64_t list = ARG(3); uint32_t n = (uint32_t)ARG(4);
     uint64_t lay = 0;
+    uint32_t types = 0;                                     /* bit per layer type seen this frame */
+    int nq = 0;
     for (uint32_t i = 0; i < n && list; i++) {
         uint64_t l = M8(list + 8ull * i);
-        if (l && M4(l) == 1) { lay = l; break; }            /* ovrLayerType_EyeFov */
+        if (!l) continue;
+        uint32_t ty = M4(l);
+        if (ty < 32) types |= 1u << ty;
+        if (ty == 1 && !lay) lay = l;                       /* ovrLayerType_EyeFov */
+        /* ovrLayerQuad (type 3; LibOVR 1.x, 8-byte header): Flags @4 (HeadLocked 4), ColorTexture @8,
+         * Viewport @16 (x y w h), QuadPoseCenter @32 (q xyzw, p xyz), QuadSize @60 (w h, metres).
+         * The game's loading screen: dropped before, so a load showed black on the headset. */
+        if (ty == 3 && nq < 4) {
+            OChain *ch = (OChain *)GP(M8(l + 8));
+            if (!ch) continue;
+            int idx = ch->last >= 0 ? ch->last : ch->cur;
+            float tw = (float)ch->desc[3], th = (float)ch->desc[4];
+            int32_t x = (int32_t)M4(l + 16), y = (int32_t)M4(l + 20), w = (int32_t)M4(l + 24), h = (int32_t)M4(l + 28);
+            if (w <= 0 || h <= 0) { x = 0; y = 0; w = (int32_t)tw; h = (int32_t)th; }
+            float b[4] = { x / tw, y / th, (x + w) / tw, (y + h) / th };
+            int head = (M4(l + 4) & 4) != 0;
+            float pose[7], size[2] = { getf(l + 60), getf(l + 64) };
+            if (head) { for (int k = 0; k < 7; k++) pose[k] = getf(l + 32 + 4ull * k); }
+            else get_pose_standing(l + 32, pose, pose + 4);
+            xr_quad(nq++, GA(ch->tex[idx]), b, pose, size, head);
+        }
     }
-    { static int said; if (!said++) host_log("ovr_SubmitFrame: %u layers, eye layer %s", n, lay ? "found" : "missing"); }
+    xr_quad_count(nq);
+    { static uint32_t seen[16]; static int nseen;          /* each new mix of layer types, once */
+      int k = 0; while (k < nseen && seen[k] != types) k++;
+      if (k == nseen && nseen < 16) { seen[nseen++] = types; host_log("ovr_SubmitFrame: %u layers, types mask %x (eye layer %s, %d quads)", n, types, lay ? "yes" : "no", nq); } }
     if (!frame_open) frame_open = xr_frame_begin();
     if (lay) {
         for (int e = 0; e < 2; e++) {
@@ -549,6 +631,10 @@ SO(ovr_SubmitFrame) {
             g_vr.eye_tex[e] = GA(ch->tex[idx]); memcpy(g_vr.eye_bounds[e], b, 16);
             xr_submit(e, GA(ch->tex[idx]), b);
         }
+    } else if (frame_open) {
+        /* no eye layer (loading screens: quads only, or nothing): end the frame with the quads.
+         * Before, the frame stayed open: the headset got no frames and went black. */
+        xr_end_quads_only();
     }
     g_vr.frames++;
     frame_open = xr_frame_begin();                         /* waits for the next display frame */

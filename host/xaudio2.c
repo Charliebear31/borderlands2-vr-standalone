@@ -196,6 +196,7 @@ static void mix_ds(Voice *v, float *mix) {
 static void *mixer(void *arg) {
     (void)arg;
     Cpu *c = cpu_new(1 << 20);
+    c->tid = 1;      /* GetCurrentThreadId answered 1 here before (shims_kernel.c cur_tid default): kept */
 #if defined(__ANDROID__)
     { int r = setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), -16); host_log("xaudio2: mixer thread nice -16%s", r ? " FAILED" : ""); }
 #endif

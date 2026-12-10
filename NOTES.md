@@ -505,3 +505,33 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   active, so the binding follows the hold. My own left-hand pose is off (BL2VR_TWO_HAND_POSE=1 brings
   it back). Class-wide set also switches RightHandIK on: check the right hand. Game log lines
   ("Log: ...") are in log.txt, so getall is a working inspection tool (BL2VR_GRIP_CMD for tests).
+
+## 2026-12-09 night: performance (CPU + GPU) and loading screens
+- Left grip pose snapping (BL2VR_TWO_HAND_POSE) is off by default again; the grip.txt live tuning stays
+  in the code. "exec <file>" from a key binding could not find files in Binaries\ or Binaries\Win64
+  (ExecWarning ..\..\Binaries\x.txt) - not solved, parked with the grip.
+- Memory on the Quest 2 (dumpsys meminfo): ~2.1 GB at rest, ~2.6 GB in a level; MemAvailable ~0.9 GB.
+- simpleperf in a level (`simpleperf record --app com.bl2vrport.borderlands2vr`, -p is refused):
+  game thread 87% busy (the limit, ~45 ms/frame), DXVK CS thread 76% (half in vulkan.adreno.so),
+  RenderingThread 71% (~7% of it spinning on vkGetEventStatus/clock_gettime for query results).
+  Game thread: flat over f_*; rt_find_fn 4.2%, linker tlsdesc_resolver_dynamic 2.5%, import_dispatch 1.4%.
+- Fixes (none change the picture):
+  - rt/cpu_ext.h: per-thread host data in Cpu.user (no __thread in libbl2vr.so hot paths: each
+    access is a tlsdesc resolver call on Android): rt.c call cache, TlsGetValue/TlsSetValue/
+    FlsGetValue values; GetCurrentThreadId returns c->tid (thread_main/main.c/xaudio2.c set it to the
+    Windows id; mixer keeps 1 as before). TlsGetValue no longer clears the last error.
+  - rt/cpu.h LD16/ST16: two 8-byte ldapr / stlr instead of a plain 16-byte access + dmb (full
+    rebuild of the generated code).
+  - DXVK BL2VR_HDR11=1 (test option, overlay d3d11_texture.cpp + view_rtv/srv): RGBA16F render
+    targets (no UAV/CPU access/MSAA) are stored as B10G11R11_UFLOAT, half the bytes for every
+    scene copy. dxvk_context.cpp copyImage warns "copy between texel sizes" if a copy mixes formats
+    (none seen). Needs a look in the headset (alpha of scene colour is lost).
+- Loading screens: ovr_SubmitFrame only took the EyeFov layer; a frame without one stayed open
+  (no xrEndFrame), so the headset went black. Now quad layers (type 3) become XrCompositionLayerQuad
+  (own swapchain per quad, blit through an RGBA image, VIEW space when head-locked, game space ->
+  standing space by get_pose_standing), drawn over the eyes, and a frame without an eye layer ends
+  with the quads alone (xr_end_quads_only). Log: "ovr_SubmitFrame: N layers, types mask X",
+  "xr: quad layer ...", "xr: frame without an eye layer". Not yet seen in the headset.
+- 72 fps is out of reach (game thread ~3.5x, GPU ~2.5x too slow); a steady 36 is the target.
+- Launcher music for Steam-downloaded installs needs Wwise Vorbis decoding on the headset
+  (vgmstream or ww2ogg + libvorbis sources: a download, not done yet).

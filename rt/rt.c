@@ -1,6 +1,7 @@
 /* Runtime support for the translated Borderlands2VR.exe (x86-64 guest). 64-bit copy of
  * fgm/rt/rt.c: guest address == host address, function addresses are 64-bit. */
 #include "cpu.h"
+#include "cpu_ext.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -49,21 +50,23 @@ static GenFn find_slow(uint64_t a) {
 /* The hash is megabytes, so each lookup was a cache miss (4% of the Quest render thread). A small
  * cache per thread of the targets it called lately (16 KB, stays in the CPU's cache) answers
  * almost every virtual call; per thread, so no locking and no torn entries. */
-#define FC_BITS 10
-static __thread struct { uint64_t addr; GenFn fn; } fcache[1 << FC_BITS];
-static __thread unsigned fcache_for;
-GenFn rt_find_fn(uint64_t a) {
-    unsigned i = (unsigned)((a >> 4) ^ (a >> 14)) & ((1u << FC_BITS) - 1);
-    if (fcache[i].addr == a && fcache_for == ntables && a) return fcache[i].fn;
-    if (fcache_for != ntables) { for (unsigned k = 0; k < (1u << FC_BITS); k++) fcache[k].addr = 0; fcache_for = ntables; }
+/* The cache lives in the Cpu (one Cpu runs on one thread at a time), not in __thread storage:
+ * thread-locals of a dlopen'd library cost a tlsdesc resolver call on every access on Android. */
+/* stored in Cpu.user (rt/cpu_ext.h), so cpu.h and the generated code stay as they are */
+static GenFn find_cached(Cpu *c, uint64_t a) {
+    CpuExt *e = cpu_ext(c);
+    unsigned i = (unsigned)((a >> 4) ^ (a >> 14)) & ((1u << CPU_EXT_FC_BITS) - 1);
+    if (e->fc[i].addr == a && e->fc_for == ntables && a) return (GenFn)e->fc[i].fn;
+    if (e->fc_for != ntables) { memset(e->fc, 0, sizeof e->fc); e->fc_for = ntables; }
     GenFn f = find_slow(a);
-    if (f) { fcache[i].addr = a; fcache[i].fn = f; }
+    if (f) { e->fc[i].addr = a; e->fc[i].fn = (void *)f; }
     return f;
 }
+GenFn rt_find_fn(uint64_t a) { return find_slow(a); }
 
 void call_ind(Cpu *c, uint64_t target) {
     if (target >= RT_IMPORT_LO && target < RT_IMPORT_HI && rt_import_hook) { rt_import_hook(c, target); return; }
-    GenFn f = rt_find_fn(target);
+    GenFn f = find_cached(c, target);
     if (f) { f(c); return; }
     if (rt_import_hook) { rt_import_hook(c, target); return; }
     fprintf(stderr, "call_ind: no function at %016llx\n", (unsigned long long)target);

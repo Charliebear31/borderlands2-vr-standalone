@@ -140,6 +140,11 @@ int ovr_runtime_on(void);
 extern volatile int g_vr_recenter;                     /* 1: the game sees an Oculus runtime (BL2VR_OVR) */
 void xr_set_layer_fov(int eye, const float tan_lrud[4]);   /* FOV the next submitted eye was rendered with */
 void xr_haptic(int hand, float amplitude, float frequency);  /* 0 stops */
+/* LibOVR quad layers (loading screens): set before the frame's eyes are submitted; pose is
+ * quat x y z w + pos x y z in standing space, or relative to the head when head_locked */
+void xr_quad(int i, uint64_t tex, const float bounds[4], const float pose[7], const float size[2], int head_locked);
+void xr_quad_count(int n);
+int xr_end_quads_only(void);                  /* ends an open frame that has no eye layer: quads only */
 
 /* threads.c */
 Cpu *cpu_new(uint64_t stack_size);            /* a Cpu with its own guest stack */

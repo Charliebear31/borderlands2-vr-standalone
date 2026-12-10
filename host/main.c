@@ -239,6 +239,7 @@ int main(int argc, char **argv) {
     dlls_register();
     imports_bind();
     Cpu *c = cpu_new(G_STACK_SIZE);
+    c->tid = 1;                      /* the main thread's id (shims_kernel.c cur_tid starts at 1) */
     dlls_init_pending(c);
     host_log("starting game entry %016llx", (unsigned long long)g_exe.entry);
     cpu_call(c, g_exe.entry, 0, 0);

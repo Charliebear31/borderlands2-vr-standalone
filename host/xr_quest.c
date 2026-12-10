@@ -33,6 +33,7 @@
 
 static XrInstance xi = XR_NULL_HANDLE; static XrSystemId xsys; static XrSession xs = XR_NULL_HANDLE;
 static XrSpace xspace = XR_NULL_HANDLE; static XrSessionState xstate = XR_SESSION_STATE_UNKNOWN;
+static XrSpace xview = XR_NULL_HANDLE;                 /* VIEW space: head-locked quad layers */
 static int xrunning, xfailed;
 #define XRF(n) static PFN_##n p##n
 XRF(xrGetInstanceProcAddr); XRF(xrCreateInstance); XRF(xrGetSystem); XRF(xrCreateSession); XRF(xrCreateReferenceSpace);
@@ -396,6 +397,9 @@ static int session_start(uint64_t tex) {
         ls.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL; ls.poseInReferenceSpace.orientation.w = 1;
         XrSpace lsp; pxrCreateReferenceSpace(xs, &ls, &lsp);
     }
+    { XrReferenceSpaceCreateInfo vs = { XR_TYPE_REFERENCE_SPACE_CREATE_INFO };   /* head-locked quad layers */
+      vs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW; vs.poseInReferenceSpace.orientation.w = 1;
+      if (XR_FAILED(pxrCreateReferenceSpace(xs, &vs, &xview))) xview = XR_NULL_HANDLE; }
     host_log("xr: session created (%s space)", stage ? "stage" : "local");
     actions_init();
     /* swapchain format: the eye texture's, made sRGB, if the runtime has it */
@@ -428,6 +432,118 @@ static int eye_swapchain(int e, uint32_t w, uint32_t h) {
     E->w = w; E->h = h;
     host_log("xr: eye %d swapchain %ux%u format %d, %u images", e, w, h, (int)sc_format, E->n);
     return 1;
+}
+
+/* ---- LibOVR quad layers (shims_ovr.c ovr_SubmitFrame): the game's loading screen is a quad.
+ * Each quad gets its own swapchain (sized like its texture region, kept: there is no
+ * xrDestroySwapchain here, a new size makes a new one). The texture goes through an RGBA image
+ * (a blit: any size or channel order) and is then copied raw into the sRGB swapchain, like the
+ * eyes. Quads are drawn over the eye layer; without an eye layer they are the whole frame. */
+#define MAXQ 4
+typedef struct { uint64_t tex; float b[4], pose[7], size[2]; int head; } QuadIn;
+static QuadIn qin[MAXQ]; static int nqin;
+typedef struct { XrSwapchain sc; uint32_t w, h, n, idx; int acquired; XrSwapchainImageVulkanKHR img[8];
+                 VkImage mid; uint32_t mw, mh; VkFormat mf; } QSlot;
+static QSlot qslot[MAXQ];
+static XrCompositionLayerQuad qlay[MAXQ]; static int nqlay;
+static int cbuf_busy;                                  /* the last copy's fence not waited for yet (xr_submit) */
+static void barrier(VkImage img, VkImageLayout from, VkImageLayout to, VkAccessFlags sa, VkAccessFlags da);
+void xr_quad(int i, uint64_t tex, const float bounds[4], const float pose[7], const float size[2], int head_locked) {
+    if (i < 0 || i >= MAXQ) return;
+    pthread_mutex_lock(&xmx);
+    qin[i].tex = tex; memcpy(qin[i].b, bounds, 16); memcpy(qin[i].pose, pose, 28); memcpy(qin[i].size, size, 8);
+    qin[i].head = head_locked;
+    pthread_mutex_unlock(&xmx);
+}
+void xr_quad_count(int n) { pthread_mutex_lock(&xmx); nqin = n < 0 ? 0 : n > MAXQ ? MAXQ : n; pthread_mutex_unlock(&xmx); }
+static VkImage plain_image(uint32_t w, uint32_t h, VkFormat f) {
+    VkImageCreateInfo ci = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+    ci.imageType = VK_IMAGE_TYPE_2D; ci.format = f; ci.extent.width = w; ci.extent.height = h; ci.extent.depth = 1;
+    ci.mipLevels = 1; ci.arrayLayers = 1; ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT; ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImage img;
+    if (pvkCreateImage(vkd, &ci, 0, &img) != VK_SUCCESS) return 0;
+    VkMemoryRequirements mr; pvkGetImageMemoryRequirements(vkd, img, &mr);
+    VkPhysicalDeviceMemoryProperties mp; pvkGetPhysicalDeviceMemoryProperties(vkpd, &mp);
+    uint32_t type = 0;
+    for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
+        if ((mr.memoryTypeBits >> i & 1) && (mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) { type = i; break; }
+    VkMemoryAllocateInfo ai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, 0, mr.size, type };
+    VkDeviceMemory mem;
+    if (pvkAllocateMemory(vkd, &ai, 0, &mem) != VK_SUCCESS) return 0;   /* the image leaks: only on out of memory */
+    pvkBindImageMemory(vkd, img, mem, 0);
+    return img;
+}
+static int quad_swapchain(QSlot *Q, int i, uint32_t w, uint32_t h) {
+    if (Q->sc && Q->w == w && Q->h == h) return 1;
+    XrSwapchainCreateInfo sc = { XR_TYPE_SWAPCHAIN_CREATE_INFO };
+    sc.usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+    sc.format = sc_format; sc.sampleCount = 1; sc.width = w; sc.height = h; sc.faceCount = 1; sc.arraySize = 1; sc.mipCount = 1;
+    XrSwapchain s;
+    if (!xr_ok(pxrCreateSwapchain(xs, &sc, &s), "xrCreateSwapchain (quad)")) return 0;
+    Q->sc = s; Q->n = 0;
+    for (int k = 0; k < 8; k++) { Q->img[k].type = XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR; Q->img[k].next = 0; }
+    pxrEnumerateSwapchainImages(Q->sc, 8, &Q->n, (XrSwapchainImageBaseHeader *)Q->img);
+    Q->w = w; Q->h = h;
+    host_log("xr: quad %d swapchain %ux%u, %u images", i, w, h, Q->n);
+    return 1;
+}
+/* records the quads' copies into cbuf (begun; the device is locked) and fills qlay */
+static void quads_record(void) {
+    nqlay = 0;
+    for (int i = 0; i < nqin; i++) {
+        QuadIn *q = &qin[i]; QSlot *Q = &qslot[i];
+        Q->acquired = 0;
+        if (!q->tex || q->size[0] <= 0 || q->size[1] <= 0) continue;
+        void *surf = interop_surface(q->tex);
+        if (!surf) continue;
+        VkImage src; VkImageLayout slay; VkImageCreateInfo sci; image_info(surf, &src, &slay, &sci); com_release(surf);
+        float u0 = fminf(q->b[0], q->b[2]), u1 = fmaxf(q->b[0], q->b[2]), v0 = fminf(q->b[1], q->b[3]), v1 = fmaxf(q->b[1], q->b[3]);
+        int32_t x0 = (int32_t)(u0 * sci.extent.width + 0.5f), y0 = (int32_t)(v0 * sci.extent.height + 0.5f);
+        uint32_t w = (uint32_t)((u1 - u0) * sci.extent.width + 0.5f), h = (uint32_t)((v1 - v0) * sci.extent.height + 0.5f);
+        if (!w || !h || !quad_swapchain(Q, i, w, h)) continue;
+        VkFormat mf = (sci.format == VK_FORMAT_B8G8R8A8_SRGB || sci.format == VK_FORMAT_R8G8B8A8_SRGB) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+        if (!Q->mid || Q->mw != w || Q->mh != h || Q->mf != mf) {
+            Q->mid = plain_image(w, h, mf); Q->mw = w; Q->mh = h; Q->mf = mf;
+            host_log("xr: quad %d texture format %d %ux%u", i, (int)sci.format, w, h);
+        }
+        if (!Q->mid) continue;
+        XrSwapchainImageAcquireInfo ai = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
+        if (XR_FAILED(pxrAcquireSwapchainImage(Q->sc, &ai, &Q->idx))) continue;
+        XrSwapchainImageWaitInfo wi = { XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO }; wi.timeout = XR_INFINITE_DURATION;
+        pxrWaitSwapchainImage(Q->sc, &wi);
+        Q->acquired = 1;
+        VkImage dst = Q->img[Q->idx].image;
+        barrier(src, slay, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        barrier(Q->mid, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+        VkImageBlit bl = { { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { { x0, y0, 0 }, { x0 + (int32_t)w, y0 + (int32_t)h, 1 } },
+                           { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { { 0, 0, 0 }, { (int32_t)w, (int32_t)h, 1 } } };
+        pvkCmdBlitImage(cbuf, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, Q->mid, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
+        barrier(Q->mid, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        barrier(dst, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+        VkImageCopy r = { { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { 0, 0, 0 }, { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { 0, 0, 0 }, { w, h, 1 } };
+        pvkCmdCopyImage(cbuf, Q->mid, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+        barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT);
+        barrier(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, slay, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+        XrCompositionLayerQuad *L = &qlay[nqlay++];
+        memset(L, 0, sizeof *L);
+        L->type = XR_TYPE_COMPOSITION_LAYER_QUAD;
+        L->space = q->head && xview ? xview : xspace;
+        L->eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        L->subImage.swapchain = Q->sc; L->subImage.imageRect.extent.width = (int32_t)w; L->subImage.imageRect.extent.height = (int32_t)h;
+        L->pose.orientation.x = q->pose[0]; L->pose.orientation.y = q->pose[1]; L->pose.orientation.z = q->pose[2]; L->pose.orientation.w = q->pose[3];
+        L->pose.position.x = q->pose[4]; L->pose.position.y = q->pose[5]; L->pose.position.z = q->pose[6];
+        L->size.width = q->size[0]; L->size.height = q->size[1];
+        { static int said; if (said++ < 4) host_log("xr: quad layer %d %ux%u, %.2fx%.2f m at %.2f %.2f %.2f%s", i, w, h, (double)q->size[0], (double)q->size[1],
+                                                (double)q->pose[4], (double)q->pose[5], (double)q->pose[6], q->head ? " (head-locked)" : ""); }
+    }
+}
+static void quads_release(void) {
+    for (int i = 0; i < MAXQ; i++) if (qslot[i].acquired) {
+        XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
+        pxrReleaseSwapchainImage(qslot[i].sc, &ri);
+        qslot[i].acquired = 0;
+    }
 }
 
 static void poll_events(void) {
@@ -703,8 +819,15 @@ static int shot_prepare(uint32_t w, uint32_t h) {
     if (pvkMapMemory(vkd, mem, 0, mr.size, 0, &shot_map) != VK_SUCCESS) return 0;
     shot_w = w; shot_h = h; return 1;
 }
+/* shotseq.req: one left-eye frame a second for 40 s -> shot_000.ppm ... (loads, where frames are
+ * few: requests are checked by time, not by frame count) */
+static int shot_seq = -1;                              /* -1 off, else the next number */
+static uint64_t shot_seq_next;
 static void shot_write(int bgra) {
-    FILE *f = fopen(SHOT_DIR "shot.ppm", "wb");
+    char name[160];
+    if (shot_seq >= 0) snprintf(name, sizeof name, SHOT_DIR "shot_%03d.ppm", shot_seq);
+    else snprintf(name, sizeof name, SHOT_DIR "shot.ppm");
+    FILE *f = fopen(name, "wb");
     if (!f) { host_log("xr: cannot write the screenshot"); return; }
     fprintf(f, "P6\n%u %u\n255\n", shot_w, shot_h);
     const uint8_t *p = shot_map; uint8_t *row = malloc((size_t)shot_w * 3);
@@ -713,11 +836,11 @@ static void shot_write(int bgra) {
         fwrite(row, 1, (size_t)shot_w * 3, f);
     }
     free(row); fclose(f); remove(SHOT_DIR "shot.req"); remove(SHOT_DIR "shotR.req");
-    host_log("xr: screenshot %ux%u written", shot_w, shot_h);
+    host_log("xr: screenshot %ux%u written (%s)", shot_w, shot_h, name);
+    if (shot_seq >= 0 && ++shot_seq >= 40) shot_seq = -1;
 }
 
 static uint64_t sub_tex[2]; static float sub_b[2][4];
-static int cbuf_busy;
 static float lay_fov[2][4]; static int lay_fov_set[2];
 void xr_set_layer_fov(int eye, const float t[4]) { memcpy(lay_fov[eye & 1], t, 16); lay_fov_set[eye & 1] = 1; }
 int xr_submit(int eye, uint64_t tex, const float bounds[4]) {
@@ -757,8 +880,12 @@ int xr_submit(int eye, uint64_t tex, const float bounds[4]) {
         }
         /* shot.req: left eye; shotR.req: right eye (both to shot.ppm) */
         static int shot_eye;
-        { static int cnt; if (++cnt % 36 == 0) {
-            if (!access(SHOT_DIR "shot.req", F_OK)) { shot_pending = 1; shot_eye = 0; }
+        { static uint64_t next_check; uint64_t now = host_time_ns();
+          if (shot_seq >= 0 && now >= shot_seq_next) { shot_pending = 1; shot_eye = 0; shot_seq_next = now + 1000000000ull; }
+          else if (now >= next_check) {
+            next_check = now + 500000000ull;
+            if (!access(SHOT_DIR "shotseq.req", F_OK)) { remove(SHOT_DIR "shotseq.req"); shot_seq = 0; shot_seq_next = now; host_log("xr: screenshot sequence started"); }
+            else if (!access(SHOT_DIR "shot.req", F_OK)) { shot_pending = 1; shot_eye = 0; }
             else if (!access(SHOT_DIR "shotR.req", F_OK)) { shot_pending = 1; shot_eye = 1; } } }
         /* the previous frame's copy is waited for here, not right after its submit, so the GPU
          * copies while the game builds the next frame (one queue keeps the order) */
@@ -824,6 +951,7 @@ int xr_submit(int eye, uint64_t tex, const float bounds[4]) {
             barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT);
             barrier(src[e], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, slay[e], VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
         }
+        quads_record();                                /* quad layers (loading screens) on top */
         pvkEndCommandBuffer(cbuf);
         VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO }; si.commandBufferCount = 1; si.pCommandBuffers = &cbuf;
         pvkResetFences(vkd, 1, &cfence);
@@ -836,8 +964,9 @@ int xr_submit(int eye, uint64_t tex, const float bounds[4]) {
          * before the command buffer is reused next frame (cbuf_busy). */
         static int copy_wait = -1;
         if (copy_wait < 0) { const char *cw = getenv("BL2VR_COPY_WAIT"); copy_wait = cw ? atoi(cw) : 1; host_log("xr: copy wait %d", copy_wait); }
-        if (copy_wait || shot_pending == 2) pvkWaitForFences(vkd, 1, &cfence, VK_TRUE, 1000000000ull);
+        if (copy_wait || shot_pending == 2 || nqlay) pvkWaitForFences(vkd, 1, &cfence, VK_TRUE, 1000000000ull);
         else cbuf_busy = 1;
+        quads_release();
         if (shot_pending == 2) { shot_write(0); shot_pending = 0; }
         for (int e = 0; e < 2; e++) {
             XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
@@ -868,10 +997,13 @@ int xr_submit(int eye, uint64_t tex, const float bounds[4]) {
         ls.layerFlags = sharpen >= 2 ? XR_COMPOSITION_LAYER_SETTINGS_QUALITY_SHARPENING_BIT_FB : XR_COMPOSITION_LAYER_SETTINGS_NORMAL_SHARPENING_BIT_FB;
         pl.next = &ls;
     }
-    const XrCompositionLayerBaseHeader *layers[1] = { (const XrCompositionLayerBaseHeader *)&pl };
+    const XrCompositionLayerBaseHeader *layers[1 + MAXQ] = { (const XrCompositionLayerBaseHeader *)&pl };
+    uint32_t nl = 0;
+    if (ok) { nl = 1; for (int i = 0; i < nqlay; i++) layers[nl++] = (const XrCompositionLayerBaseHeader *)&qlay[i]; }
+    nqlay = 0;
     XrFrameEndInfo ei = { XR_TYPE_FRAME_END_INFO };
     ei.displayTime = fstate.predictedDisplayTime; ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    ei.layerCount = ok ? 1 : 0; ei.layers = layers;
+    ei.layerCount = nl; ei.layers = layers;
     dev_lock();
     if (!xr_ok(pxrEndFrame(xs, &ei), "xrEndFrame") && pl.next) { sharpen = 0; host_log("xr: sharpening off (frame refused)"); }
     dev_unlock();
@@ -879,7 +1011,50 @@ int xr_submit(int eye, uint64_t tex, const float bounds[4]) {
     pthread_mutex_unlock(&xmx);
     return 1;
 }
+
+/* a frame without an eye layer (shims_ovr.c: the game submitted only quads, or nothing, while
+ * loading): copy the quads and end the frame with them alone */
+int xr_end_quads_only(void) {
+    if (!xi || xfailed || !xs) return 0;
+    pthread_mutex_lock(&xmx);
+    if (!in_frame) { pthread_mutex_unlock(&xmx); return 0; }
+    nqlay = 0;
+    if (fstate.shouldRender && nqin) {
+        dev_flush();
+        dev_lock();
+        if (cbuf_busy) { pvkWaitForFences(vkd, 1, &cfence, VK_TRUE, 1000000000ull); cbuf_busy = 0; }
+        pvkResetCommandBuffer(cbuf, 0);
+        VkCommandBufferBeginInfo cb = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, 0, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+        pvkBeginCommandBuffer(cbuf, &cb);
+        quads_record();
+        pvkEndCommandBuffer(cbuf);
+        VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO }; si.commandBufferCount = 1; si.pCommandBuffers = &cbuf;
+        pvkResetFences(vkd, 1, &cfence);
+        pvkQueueSubmit(vkq, 1, &si, cfence);
+        pvkWaitForFences(vkd, 1, &cfence, VK_TRUE, 1000000000ull);
+        quads_release();
+        dev_unlock();
+    }
+    const XrCompositionLayerBaseHeader *layers[MAXQ];
+    for (int i = 0; i < nqlay; i++) layers[i] = (const XrCompositionLayerBaseHeader *)&qlay[i];
+    XrFrameEndInfo ei = { XR_TYPE_FRAME_END_INFO };
+    ei.displayTime = fstate.predictedDisplayTime; ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    ei.layerCount = (uint32_t)nqlay; ei.layers = layers;
+    { static int said; if (said++ < 3) host_log("xr: frame without an eye layer: %d quad layer(s)", nqlay); }
+    dev_lock();
+    xr_ok(pxrEndFrame(xs, &ei), "xrEndFrame (quads)");
+    dev_unlock();
+    nqlay = 0;
+    in_frame = 0;
+    pthread_mutex_unlock(&xmx);
+    return 1;
+}
 #else
+void xr_quad(int i, uint64_t tex, const float bounds[4], const float pose[7], const float size[2], int head_locked) {
+    (void)i; (void)tex; (void)bounds; (void)pose; (void)size; (void)head_locked;
+}
+void xr_quad_count(int n) { (void)n; }
+int xr_end_quads_only(void) { return 0; }
 int xr_frame_begin(void) { return 0; }
 int xr_submit(int eye, uint64_t tex, const float bounds[4]) { (void)eye; (void)tex; (void)bounds; return 0; }
 void xr_set_layer_fov(int eye, const float t[4]) { (void)eye; (void)t; }

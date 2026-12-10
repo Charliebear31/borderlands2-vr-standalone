@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <string>
 #include <dlfcn.h>
+#include <unordered_map>
+#include <algorithm>
 
 #include "dxvk_device.h"
 #include "dxvk_context.h"
@@ -796,6 +798,38 @@ namespace dxvk {
           VkImageSubresourceLayers srcSubresource,
           VkOffset3D            srcOffset,
           VkExtent3D            extent) {
+    // bl2vr: a copy between images whose texels differ in size (BL2VR_HDR11 left one side
+    // RGBA16F) would garble the picture; report each such pair once
+    if (imageFormatInfo(dstImage->info().format)->elementSize != imageFormatInfo(srcImage->info().format)->elementSize
+     && (dstSubresource.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT)) {
+      static std::unordered_map<std::string, uint32_t> bad;
+      std::string k = str::format(srcImage->info().extent.width, "x", srcImage->info().extent.height, " fmt ", uint32_t(srcImage->info().format),
+        " -> ", dstImage->info().extent.width, "x", dstImage->info().extent.height, " fmt ", uint32_t(dstImage->info().format));
+      if (bad[k]++ == 0)
+        Logger::warn(str::format("bl2vr: copy between texel sizes: ", k));
+    }
+    // bl2vr (BL2VR_RP_STATS=1): which image copies happen, every 5 s ("in pass" = a render pass was open)
+    static const bool rpStats = getenv("BL2VR_RP_STATS") != nullptr;
+    if (rpStats) {
+      static std::unordered_map<std::string, uint32_t> seen;
+      static auto last = std::chrono::steady_clock::now();
+      bool inPass = m_flags.test(DxvkContextFlag::GpRenderPassBound);
+      bool srcIsRt = false;
+      if (inPass && m_state.om.framebuffer != nullptr)
+        for (uint32_t i = 0; i < m_state.om.framebuffer->numAttachments(); i++)
+          if (m_state.om.framebuffer->getAttachment(i).view->image() == srcImage) srcIsRt = true;
+      seen[str::format(extent.width, "x", extent.height, " fmt ", uint32_t(srcImage->info().format), " -> ",
+        uint32_t(dstImage->info().format), " aspect ", uint32_t(srcSubresource.aspectMask), " mip ", srcSubresource.mipLevel,
+        inPass ? (srcIsRt ? " in pass, src is bound target" : " in pass") : "")]++;
+      auto now = std::chrono::steady_clock::now();
+      if (now - last >= std::chrono::seconds(5)) {
+        last = now;
+        std::string s = "bl2vr: copies in 5 s:";
+        for (auto& e : seen) s += str::format(" [", e.first, "]x", e.second);
+        Logger::info(s);
+        seen.clear();
+      }
+    }
     this->spillRenderPass(true);
 
     if (this->copyImageClear(dstImage, dstSubresource, dstOffset, extent, srcImage, srcSubresource))
@@ -4037,12 +4071,98 @@ namespace dxvk {
   }
 
 
+  // bl2vr (BL2VR_GPU_PROF=1): GPU time of every render pass (timestamps before vkCmdBeginRenderPass and
+  // after vkCmdEndRenderPass), summed by kind of target; every 5 s the top kinds go to the DXVK log as
+  // "bl2vr gpu: <ms per second> ms/s ...". Results are read when a slot of the ring comes round again.
+  struct Bl2vrGpuProf {
+    static constexpr uint32_t Pairs = 4096;
+    VkQueryPool pool = VK_NULL_HANDLE;
+    double      nsPerTick = 1.0;
+    uint32_t    next = 0;
+    int32_t     open = -1;
+    uint64_t    drawsAtBegin = 0;
+    std::string key[Pairs];
+    uint32_t    draws[Pairs] = { };
+    bool        used[Pairs] = { };
+    struct Acc { double ms = 0; uint64_t n = 0, draws = 0; };
+    std::unordered_map<std::string, Acc> acc;
+    double      totalMs = 0;
+    uint64_t    passes = 0, lost = 0;
+    std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
+  };
+  static Bl2vrGpuProf* g_bl2vrProf = nullptr;
+
+  static void bl2vrProfCollect(const Rc<vk::DeviceFn>& vkd, Bl2vrGpuProf* p, uint32_t i) {
+    if (p->used[i]) {
+      uint64_t r[4] = { };
+      vkd->vkGetQueryPoolResults(vkd->device(), p->pool, 2 * i, 2, sizeof(r), r, 2 * sizeof(uint64_t),
+        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+      if (r[1] && r[3] && r[2] >= r[0]) {
+        double ms = double(r[2] - r[0]) * p->nsPerTick / 1e6;
+        auto& a = p->acc[p->key[i]];
+        a.ms += ms; a.n++; a.draws += p->draws[i];
+        p->totalMs += ms; p->passes++;
+      } else p->lost++;
+      p->used[i] = false;
+    }
+    auto now = std::chrono::steady_clock::now();
+    double s = std::chrono::duration<double>(now - p->last).count();
+    if (s < 5.0) return;
+    p->last = now;
+    std::vector<std::pair<std::string, Bl2vrGpuProf::Acc>> v(p->acc.begin(), p->acc.end());
+    std::sort(v.begin(), v.end(), [] (const auto& a, const auto& b) { return a.second.ms > b.second.ms; });
+    Logger::info(str::format("bl2vr gpu: render passes ", p->totalMs / s, " ms/s in ", uint64_t(p->passes / s),
+      " passes/s (", p->lost, " lost); top kinds (ms/s, passes/s, draws/pass, target):"));
+    for (size_t k = 0; k < v.size() && k < 24; k++)
+      Logger::info(str::format("bl2vr gpu: ", v[k].second.ms / s, " ms/s  ", v[k].second.n / s, "/s  ",
+        v[k].second.n ? v[k].second.draws / v[k].second.n : 0, " draws  ", v[k].first));
+    p->acc.clear(); p->totalMs = 0; p->passes = 0; p->lost = 0;
+  }
+
+  static const char* bl2vrOp(VkAttachmentLoadOp op) {
+    return op == VK_ATTACHMENT_LOAD_OP_LOAD ? "load" : op == VK_ATTACHMENT_LOAD_OP_CLEAR ? "clear" : "dc";
+  }
+
+
   void DxvkContext::renderPassBindFramebuffer(
     const Rc<DxvkFramebuffer>&  framebuffer,
     const DxvkRenderPassOps&    ops,
           uint32_t              clearValueCount,
     const VkClearValue*         clearValues) {
     const DxvkFramebufferSize fbSize = framebuffer->size();
+
+    static const bool gpuProf = getenv("BL2VR_GPU_PROF") && getenv("BL2VR_GPU_PROF")[0] == '1';
+    if (gpuProf) {
+      auto vkd = m_device->vkd();
+      if (!g_bl2vrProf) {
+        g_bl2vrProf = new Bl2vrGpuProf();
+        VkQueryPoolCreateInfo qi = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
+        qi.queryType  = VK_QUERY_TYPE_TIMESTAMP;
+        qi.queryCount = Bl2vrGpuProf::Pairs * 2;
+        vkd->vkCreateQueryPool(vkd->device(), &qi, nullptr, &g_bl2vrProf->pool);
+        g_bl2vrProf->nsPerTick = m_device->adapter()->deviceProperties().limits.timestampPeriod;
+        Logger::info(str::format("bl2vr gpu: profiling render passes, ", g_bl2vrProf->nsPerTick, " ns per tick"));
+      }
+      Bl2vrGpuProf* p = g_bl2vrProf;
+      uint32_t i = p->next;
+      p->next = (p->next + 1) % Bl2vrGpuProf::Pairs;
+      bl2vrProfCollect(vkd, p, i);
+      std::string k = str::format(fbSize.width, "x", fbSize.height);
+      for (uint32_t c = 0; c < MaxNumRenderTargets; c++) {
+        const auto& t = framebuffer->getColorTarget(c);
+        if (t.view != nullptr)
+          k += str::format(" c", c, ":", uint32_t(t.view->info().format), "/", bl2vrOp(ops.colorOps[c].loadOp),
+            t.view->imageInfo().sampleCount > 1 ? "/msaa" : "");
+      }
+      const auto& d = framebuffer->getDepthTarget();
+      if (d.view != nullptr)
+        k += str::format(" d:", uint32_t(d.view->info().format), "/", bl2vrOp(ops.depthOps.loadOpD));
+      p->key[i] = k;
+      m_cmd->cmdResetQueryPool(p->pool, 2 * i, 2);
+      m_cmd->cmdWriteTimestamp(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, p->pool, 2 * i);
+      p->open = int32_t(i);
+      p->drawsAtBegin = m_cmd->statCounters().getCtr(DxvkStatCounter::CmdDrawCalls);
+    }
     
     VkRect2D renderArea;
     renderArea.offset = VkOffset2D { 0, 0 };
@@ -4094,6 +4214,14 @@ namespace dxvk {
   
   void DxvkContext::renderPassUnbindFramebuffer() {
     m_cmd->cmdEndRenderPass();
+    Bl2vrGpuProf* p = g_bl2vrProf;
+    if (p && p->open >= 0) {
+      uint32_t i = uint32_t(p->open);
+      m_cmd->cmdWriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, p->pool, 2 * i + 1);
+      p->draws[i] = uint32_t(m_cmd->statCounters().getCtr(DxvkStatCounter::CmdDrawCalls) - p->drawsAtBegin);
+      p->used[i] = true;
+      p->open = -1;
+    }
   }
   
   

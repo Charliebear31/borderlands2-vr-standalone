@@ -3,6 +3,7 @@
  * the x64 structure layouts. Portable C: the same file runs on the Quest. */
 #define _FILE_OFFSET_BITS 64
 #include "shim.h"
+#include "cpu_ext.h"
 #include <time.h>
 #include <errno.h>
 #include <sys/stat.h>
@@ -212,15 +213,15 @@ S(LeaveCriticalSection) { pthread_mutex_unlock(cs_get(ARG(0))); RET(0); }
 static __thread uint32_t cur_tid = 1;
 static __thread WObj *cur_thread;            /* the thread object of this thread (DuplicateHandle) */
 #define NTLS 1088
-static __thread uint64_t tls_vals[NTLS];
+/* the values live in the Cpu (rt/cpu_ext.h): __thread costs a resolver call per access on Android */
 static uint8_t tls_used[NTLS];
 /* Windows' TlsFree clears the slot in every thread: a slot reused by a later TlsAlloc must read 0,
  * not the old owner's pointer (PhysX's profiler zones freed and reallocated -> use after free).
  * Each free bumps the slot's generation; a value set under an older generation reads as 0. */
 static uint32_t tls_gen[NTLS];
-static __thread uint32_t tls_vgen[NTLS];
-static uint64_t tls_get(uint32_t i) { return i < NTLS && tls_vgen[i] == __atomic_load_n(&tls_gen[i], __ATOMIC_ACQUIRE) ? tls_vals[i] : 0; }
-static int tls_set(uint32_t i, uint64_t v) { if (i >= NTLS) return 0; tls_vals[i] = v; tls_vgen[i] = __atomic_load_n(&tls_gen[i], __ATOMIC_ACQUIRE); return 1; }
+_Static_assert(NTLS == CPU_EXT_NTLS, "cpu_ext.h NTLS");
+static uint64_t tls_get(Cpu *c, uint32_t i) { CpuExt *e = cpu_ext(c); return i < NTLS && e->tls_vgen[i] == __atomic_load_n(&tls_gen[i], __ATOMIC_ACQUIRE) ? e->tls_vals[i] : 0; }
+static int tls_set(Cpu *c, uint32_t i, uint64_t v) { if (i >= NTLS) return 0; CpuExt *e = cpu_ext(c); e->tls_vals[i] = v; e->tls_vgen[i] = __atomic_load_n(&tls_gen[i], __ATOMIC_ACQUIRE); return 1; }
 static void tls_free(uint32_t i) { if (i < NTLS) { __atomic_add_fetch(&tls_gen[i], 1, __ATOMIC_RELEASE); __atomic_store_n(&tls_used[i], 0, __ATOMIC_RELEASE); } }
 static uint32_t next_tid = 2;
 static int ltid_of[4096];                    /* Windows thread id -> Linux thread id */
@@ -229,7 +230,7 @@ uint32_t host_tid(void) { return cur_tid; }   /* message queues in shims_user.c 
 static void *thread_main(void *p) {
     WObj *o = p;
     Cpu *c = o->cpu;
-    cur_tid = o->tid; cur_thread = o;
+    cur_tid = o->tid; cur_thread = o; c->tid = o->tid;
     pthread_mutex_lock(&o->m);
     while (o->suspended) pthread_cond_wait(&o->cv, &o->m);
 #if !defined(_WIN32)
@@ -294,7 +295,7 @@ S(SetThreadIdealProcessor) { RET(0); }
 #define PSEUDO_THREAD  ((uint64_t)-2)
 #define PSEUDO_PROCESS ((uint64_t)-1)
 S(GetCurrentThread) { RET(PSEUDO_THREAD); }
-S(GetCurrentThreadId) { RET(cur_tid); }
+S(GetCurrentThreadId) { RET(c->tid); }      /* == cur_tid (thread_main, main.c, xaudio2.c set it) */
 S(GetCurrentProcess) { RET(PSEUDO_PROCESS); }
 S(GetCurrentProcessId) { RET(4242); }
 S(GetProcessId) { RET(ARG(0) == PSEUDO_PROCESS ? 4242 : 0); }
@@ -313,8 +314,10 @@ S(DuplicateHandle) {
     RET(1);
 }
 S(TlsAlloc) { for (uint32_t i = 1; i < NTLS; i++) if (!__sync_lock_test_and_set(&tls_used[i], 1)) RET(i); RET(INVALID32); }
-S(TlsGetValue) { g_last_error = 0; RET(tls_get((uint32_t)ARG(0))); }
-S(TlsSetValue) { RET(tls_set((uint32_t)ARG(0), ARG(1))); }
+/* Windows clears the last error here; nothing in the game reads it after a TlsGetValue, and the
+ * write was a thread-local access on the hottest shim, so it is left as it was */
+S(TlsGetValue) { RET(tls_get(c, (uint32_t)ARG(0))); }
+S(TlsSetValue) { RET(tls_set(c, (uint32_t)ARG(0), ARG(1))); }
 
 /* ================= processes (the game can start helper programs: refused) ================= */
 S(CreateProcessW) { char t[600] = ""; if (ARG(1)) gw_to_utf8(ARGP(1), t, sizeof t); else if (ARG(0)) gw_to_utf8(ARGP(0), t, sizeof t);
@@ -1028,8 +1031,8 @@ S(InitializeCriticalSectionAndSpinCount) { memset(ARGP(0), 0, 40); cs_get(ARG(0)
 S(FlsAlloc) { for (uint32_t i = 1; i < NTLS; i++) if (!__sync_lock_test_and_set(&tls_used[i], 1)) RET(i); RET(INVALID32); }
 S(FlsFree) { tls_free((uint32_t)ARG(0)); RET(1); }
 S(TlsFree) { tls_free((uint32_t)ARG(0)); RET(1); }
-S(FlsGetValue) { g_last_error = 0; RET(tls_get((uint32_t)ARG(0))); }
-S(FlsSetValue) { RET(tls_set((uint32_t)ARG(0), ARG(1))); }
+S(FlsGetValue) { RET(tls_get(c, (uint32_t)ARG(0))); }
+S(FlsSetValue) { RET(tls_set(c, (uint32_t)ARG(0), ARG(1))); }
 /* interlocked singly linked lists: SLIST_HEADER = first entry (8) + depth (8); one lock */
 static pthread_mutex_t slist_mx = PTHREAD_MUTEX_INITIALIZER;
 S(InitializeSListHead) { memset(ARGP(0), 0, 16); RET_VOID(); }

@@ -91,9 +91,21 @@ uint8_t *rt_memchk(uint64_t a);
 #define ST2(a, v) RT_STR(uint16_t, a, v)
 #define ST4(a, v) RT_STR(uint32_t, a, v)
 #define ST8(a, v) RT_STR(uint64_t, a, v)
-/* 16 bytes: x86 gives no 16-byte atomicity either, only the order */
-static inline u128 rt_ld16(uint64_t a) { u128 v = *(u128 *)MEM(a); __atomic_thread_fence(__ATOMIC_ACQUIRE); return v; }
-static inline void rt_st16(uint64_t a, u128 v) { __atomic_thread_fence(__ATOMIC_RELEASE); *(u128 *)MEM(a) = v; }
+/* 16 bytes: x86 gives no 16-byte atomicity either, only the order. Two 8-byte acquire loads /
+ * release stores keep that order without the full barrier (dmb) the plain access + fence costs
+ * (16-byte SSE moves are common: register saves, vectors, memcpy). Misaligned: fence as before. */
+static inline u128 rt_ld16(uint64_t a) {
+    u128 v;
+    if (__builtin_expect(a & 7, 0)) { v = *(u128 *)MEM(a); __atomic_thread_fence(__ATOMIC_ACQUIRE); return v; }
+    v.lo = __atomic_load_n((uint64_t *)MEM(a), __ATOMIC_ACQUIRE);
+    v.hi = __atomic_load_n((uint64_t *)MEM(a + 8), __ATOMIC_ACQUIRE);
+    return v;
+}
+static inline void rt_st16(uint64_t a, u128 v) {
+    if (__builtin_expect(a & 7, 0)) { __atomic_thread_fence(__ATOMIC_RELEASE); *(u128 *)MEM(a) = v; return; }
+    __atomic_store_n((uint64_t *)MEM(a), v.lo, __ATOMIC_RELEASE);
+    __atomic_store_n((uint64_t *)MEM(a + 8), v.hi, __ATOMIC_RELEASE);
+}
 #define LD16(a) rt_ld16((uint64_t)(a))
 #define ST16(a, v) rt_st16((uint64_t)(a), (v))
 #else

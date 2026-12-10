@@ -4,6 +4,11 @@
 #include "d3d11_texture.h"
 
 #include <cstdlib>
+#include <cstring>
+#include <atomic>
+#include <chrono>
+#include <string>
+#include <dlfcn.h>
 
 constexpr static uint32_t MinFlushIntervalUs = 750;
 constexpr static uint32_t IncFlushIntervalUs = 250;
@@ -150,7 +155,37 @@ namespace dxvk {
   }
 
 
+  // bl2vr (BL2VR_RP_STATS=1): who asks for submits, every 5 s as "lib+offset:count" (dladdr)
+  static void bl2vrCountFlush(void* ret) {
+    static std::atomic<uintptr_t> addr[48];
+    static std::atomic<uint32_t>  cnt[48];
+    static std::atomic<uint64_t>  last { 0 };
+    uintptr_t a = uintptr_t(ret);
+    for (uint32_t i = 0; i < 48; i++) {
+      uintptr_t cur = addr[i].load();
+      if (cur == a || (cur == 0 && addr[i].compare_exchange_strong(cur, a)) || cur == a) { cnt[i]++; break; }
+    }
+    uint64_t now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    uint64_t prev = last.load();
+    if (now >= prev + 5 && last.compare_exchange_strong(prev, now) && prev) {
+      std::string s = "bl2vr: flushes by caller:";
+      for (uint32_t i = 0; i < 48; i++) {
+        uintptr_t v = addr[i].load();
+        if (!v) break;
+        uint32_t c = cnt[i].exchange(0);
+        if (!c) continue;
+        Dl_info info = { };
+        dladdr((void*) v, &info);
+        const char* n = info.dli_fname ? strrchr(info.dli_fname, '/') : nullptr;
+        s += str::format(" ", n ? n + 1 : "?", "+", std::hex, v - uintptr_t(info.dli_fbase), std::dec, ":", c);
+      }
+      Logger::info(s);
+    }
+  }
+
   void STDMETHODCALLTYPE D3D11ImmediateContext::Flush() {
+    static const bool rpStats = getenv("BL2VR_RP_STATS") != nullptr;
+    if (rpStats) bl2vrCountFlush(__builtin_return_address(0));
     Flush1(D3D11_CONTEXT_TYPE_ALL, nullptr);
   }
 
@@ -599,7 +634,15 @@ namespace dxvk {
         const char* e = getenv("BL2VR_FLUSH_US");
         return e ? uint32_t(atoi(e)) : 8000u;
       } ();
-      uint32_t delay = minUs
+      // Weak hints (UpdateSubresource, Map/GetData polling) come in the middle of the scene pass, so a
+      // submit there splits it (GPU timer 2026-12-09: ~7 splits a frame, each reloading + saving the whole
+      // HDR eye image, ~19 ms GPU a frame). Strong hints come from OMSetRenderTargets, where the pass
+      // ends anyway. BL2VR_FLUSH_WEAK_US: least time between weak-hint submits (default 40000).
+      static const uint32_t weakUs = [] {
+        const char* e = getenv("BL2VR_FLUSH_WEAK_US");
+        return e ? uint32_t(atoi(e)) : 40000u;
+      } ();
+      uint32_t delay = (StrongHint ? minUs : std::max(minUs, weakUs))
                      + IncFlushIntervalUs * pending;
 
       // Prevent flushing too often in short intervals.
