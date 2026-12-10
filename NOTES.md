@@ -578,3 +578,16 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   (0x14102fb50) / _Right (0x14102fb90) are registered from {name, fn} pairs at 0x141c5d0a0; before the
   game starts script_patch.c points the other hand's slot at the chosen one. BL2VR_LASER_HAND=right
   (default) | left | both (the game's own: last trigger pulled).
+
+## 2026-12-10: version 0.3
+- First-boot launcher defaults = the settings the port is tested with (user's headset): Quest 2
+  graphics unchanged; sprint, tighter HUD at 100%, exact aim, two-handed guns, movie skip on.
+  Checked by running LauncherActivity.defaults(s, 2) on the PC (javac + android.jar + maven jars)
+  against the headset's launcher.txt: identical 28 lines.
+- Crosshair parked again: it sits right of the sights in BOTH eyes (L ~25 px, R ~48 px at 1440 wide),
+  so the aim line and the gun model differ; bullets follow the crosshair. SetHUDOffset is
+  (int Index, float X, float Y, float Z), comma-separated; "0,-10,0,0" moved nothing visible.
+  Next: read GlobalsDefinition ProteaFirstPersonHandOffset / ProteaFirstPersonArmsOffset /
+  ProteaAimArmsOffset / ProteaPlayerGunPitchOffsetInDegrees with getall (BL2VR_GRIP_CMD; env.txt must
+  be on the headset before the game starts) and move the gun model, not the crosshair.
+  BL2VR_HUD_OFFSET=i,x,y,z stays as a test option.

@@ -33,8 +33,9 @@ Taken on a Quest 2 (left eye).
 - **Controls:** sprint on the left stick click, skip videos with A
 - **Compositor sharpening:** the headset's own sharpening, on top of the upscaler
 - **Launcher music:** the main menu theme, from your own game files
+- **Menu pointer:** stays on the right hand (the other trigger no longer pulls it over)
 
-Expect about 18-20 fps in busy areas on a Quest 2. It's still a work in progress.
+Expect about 22-27 fps in a level on a Quest 2. The first launch takes longer; later launches reach the title menu in about 80 seconds. It's still a work in progress.
 
 ## Installing (players)
 

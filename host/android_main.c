@@ -192,6 +192,11 @@ static void game_improvements(const char *user) {
      * BL2VR_HUD_DEPTH (tests) sets it. */
     if ((sc = getenv("BL2VR_HUD_DEPTH")) && atof(sc) > 0)
         snprintf(cmd + strlen(cmd), sizeof cmd - strlen(cmd), "%sSetHUDDepth %.2f", *cmd ? " | " : "", atof(sc));
+    /* HUD panel offset: WillowPlayerController.SetHUDOffset(int Index, float XOffset, float YOffset,
+     * float ZOffset) (names from WillowGame.upk). UE3 reads a float up to the next comma, so the
+     * values are comma-separated ("-100 0" filled Index and XOffset only). BL2VR_HUD_OFFSET=i,x,y,z. */
+    if ((sc = getenv("BL2VR_HUD_OFFSET")) && *sc && strlen(sc) < 60)
+        snprintf(cmd + strlen(cmd), sizeof cmd - strlen(cmd), "%sSetHUDOffset %s", *cmd ? " | " : "", sc);
     if ((e = getenv("BL2VR_EXACT_AIM")) && *e == '1')
         snprintf(cmd + strlen(cmd), sizeof cmd - strlen(cmd), "%sset WillowWeapon bDisableWeaponSpread True", *cmd ? " | " : "");
     /* Black outlines: WillowScenePostProcess's EdgeDetectionPostProcessEffect samples TexelOffset (2)

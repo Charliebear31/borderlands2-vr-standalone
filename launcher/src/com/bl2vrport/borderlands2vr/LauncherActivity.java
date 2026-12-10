@@ -511,11 +511,13 @@ public class LauncherActivity extends Activity {
         s.put("ini [SystemSettings] bAllowWholeSceneDominantShadows", "False");
         s.put("ini [SystemSettings] DetailMode", q3 ? "2" : "0");
         s.put("ini [SystemSettings] MaxAnisotropy", q3 ? "4" : "2");
-        for (String k : new String[] { "BL2VR_SPRINT", "BL2VR_HUD_TIGHT", "BL2VR_FLAT_CUTSCENES", "BL2VR_EXACT_AIM",
-                                       "BL2VR_HAND_LOOT", "BL2VR_TWO_HAND", "BL2VR_MANUAL_RELOAD", "BL2VR_REAL_SCOPES", "BL2VR_HIP_MAG" })
+        // first boot = the settings the port is played and tested with (CharlieBear31's headset, 2026-12-10):
+        // sprint, tighter HUD at 100%, exact aim, two-handed guns and movie skip on; the rest off
+        for (String k : new String[] { "BL2VR_SPRINT", "BL2VR_HUD_TIGHT", "BL2VR_EXACT_AIM", "BL2VR_TWO_HAND", "BL2VR_SKIP_MOVIES" })
+            if (!s.containsKey(k)) s.put(k, "1");
+        for (String k : new String[] { "BL2VR_FLAT_CUTSCENES", "BL2VR_HAND_LOOT", "BL2VR_MANUAL_RELOAD", "BL2VR_REAL_SCOPES", "BL2VR_HIP_MAG" })
             if (!s.containsKey(k)) s.put(k, "0");
-        if (!s.containsKey("BL2VR_SKIP_MOVIES")) s.put("BL2VR_SKIP_MOVIES", "1");   // on unless switched off
-        if (!s.containsKey("BL2VR_HUD_SCALE")) s.put("BL2VR_HUD_SCALE", "0.80");
+        if (!s.containsKey("BL2VR_HUD_SCALE")) s.put("BL2VR_HUD_SCALE", "1.00");
     }
 
     File file() { return new File(getExternalFilesDir(null), "launcher.txt"); }
