@@ -120,8 +120,28 @@ static void *patch_thread(void *a) {
     for (int k = 0; k < NPATCH; k++) if (!patches[k].done) host_log("script patch: %s NOT found", patches[k].name);
     return 0;
 }
+/* Menu pointer on one hand (user 2026-12-10: pulling the other controller's trigger moved the red
+ * pointer there). The game moves its laser with the natives WillowPlayerController.SetLaserToHand_Left
+ * / _Right, registered from the table at 0x141c5d0a0 ({name, function} pairs: _Right at +0x00 ->
+ * 0x14102fb90, _Left at +0x10 -> 0x14102fb50). Before the game starts, the other hand's entry is
+ * pointed at the chosen hand's function. BL2VR_LASER_HAND=right (default) | left | both (game's own). */
+static void laser_hand_lock(void) {
+    const char *e = getenv("BL2VR_LASER_HAND");
+    const uint64_t right_fn = 0x14102fb90ULL, left_fn = 0x14102fb50ULL;
+    const uint64_t right_slot = 0x141c5d0a8ULL, left_slot = 0x141c5d0b8ULL;
+    if (e && !strcmp(e, "both")) { host_log("laser: follows the last trigger (game's own)"); return; }
+    if (M8(right_slot) != right_fn || M8(left_slot) != left_fn) {
+        host_log("laser: native table not as expected (%llx %llx), pointer hand not locked",
+                 (unsigned long long)M8(right_slot), (unsigned long long)M8(left_slot));
+        return;
+    }
+    if (e && !strcmp(e, "left")) { M8(right_slot) = left_fn; host_log("laser: locked to the left hand"); }
+    else { M8(left_slot) = right_fn; host_log("laser: locked to the right hand"); }
+}
+
 void script_patches_start(void) {
     int any = 0;
+    laser_hand_lock();
     for (int k = 0; k < NPATCH; k++) {
         ScriptPatch *p = &patches[k];
         p->n = 0; while (p->n < 96 && p->pat[p->n] != END) p->n++;
