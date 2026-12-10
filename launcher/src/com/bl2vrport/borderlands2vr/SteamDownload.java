@@ -109,6 +109,7 @@ public final class SteamDownload implements IDownloadListener {
     public volatile String account;
     volatile Listener listener;
 
+    Context app;
     File loginFile;
     String installDir;
     PowerManager.WakeLock wake;
@@ -136,10 +137,11 @@ public final class SteamDownload implements IDownloadListener {
     /** start (or restart after a failure); does nothing while one is running */
     public synchronized void start(Context c, String gameDir) {
         if (busy()) return;
-        Context app = c.getApplicationContext();
+        app = c.getApplicationContext();
         loginFile = new File(app.getFilesDir(), "steam-login.txt");
         installDir = gameDir;
-        qr = null; percent = 0; depots.clear();
+        qr = null; percent = 0; depots.clear(); depotBytes.clear(); detail = ""; speed = 0; speedT = 0;
+        DownloadService.start(app);      // keeps going with the headset off (foreground service)
         PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bl2vr:steam-download");
         android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) app.getSystemService(Context.WIFI_SERVICE);
@@ -195,6 +197,7 @@ public final class SteamDownload implements IDownloadListener {
             try { if (client != null) client.disconnect(); } catch (Exception e) { }
             try { if (wake != null && wake.isHeld()) wake.release(); } catch (Exception e) { }
             try { if (wifi != null && wifi.isHeld()) wifi.release(); } catch (Exception e) { }
+            DownloadService.stop(app);
         }
     }
 
@@ -323,23 +326,45 @@ public final class SteamDownload implements IDownloadListener {
     }
     @Override public void onChunkCompleted(int depotId, float depotPercent, long compressed, long uncompressed) {
         depots.put(depotId, depotPercent);
+        depotBytes.put(depotId, compressed);          // running total for this depot
         update(null);
     }
     @Override public void onDepotCompleted(int depotId, long compressed, long uncompressed) {
         depots.put(depotId, 1f);
         update(null);
     }
-    long lastUi;
+
+    static final int GAME_DEPOT = 991261;            // the game itself; 228983/228990 are small Windows redistributables
+    final java.util.Map<Integer, Long> depotBytes = new java.util.concurrent.ConcurrentHashMap<>();
+    public volatile String detail = "";               // next to the bar: percent, speed, amount downloaded
+    long lastUi, lastNote, speedT;
+    long speedBytes;
+    double speed;                                     // bytes per second, smoothed
+
     void update(String file) {
-        float sum = 0; for (float v : depots.values()) sum += v;
-        percent = depots.isEmpty() ? 0 : sum / depots.size();
+        Float main = depots.get(GAME_DEPOT);
+        if (main != null) percent = main;
+        else { float sum = 0; for (float v : depots.values()) sum += v; percent = depots.isEmpty() ? 0 : sum / depots.size(); }
+        long got = 0; for (long v : depotBytes.values()) got += v;
         long now = System.currentTimeMillis();
+        if (speedT == 0) { speedT = now; speedBytes = got; }
+        else if (now - speedT >= 1000) {
+            double s = (got - speedBytes) * 1000.0 / (now - speedT);
+            speed = speed == 0 ? s : speed * 0.7 + s * 0.3;
+            speedT = now; speedBytes = got;
+        }
         if (now - lastUi < 250 && file == null) return;
-        if (now / 10000 != lastUi / 10000) android.util.Log.i("bl2vr-steam", String.format(java.util.Locale.ROOT, "progress %.1f%% depots %s", percent * 100, depots));
+        if (now / 10000 != lastUi / 10000) android.util.Log.i("bl2vr-steam", String.format(java.util.Locale.ROOT, "progress %.1f%% %.1f MB/s %.2f GB depots %s", percent * 100, speed / 1e6, got / 1e9, depots));
         lastUi = now;
-        status = String.format(java.util.Locale.ROOT, "Downloading: %.1f%%  (%d part%s)%s", percent * 100, depots.size(), depots.size() == 1 ? "" : "s",
-                file != null ? "\n" + file : "");
+        detail = String.format(java.util.Locale.ROOT, "%.1f%%   %s   %.2f GB downloaded", percent * 100,
+                speed >= 1e6 ? String.format(java.util.Locale.ROOT, "%.1f MB/s", speed / 1e6) : String.format(java.util.Locale.ROOT, "%.0f KB/s", speed / 1e3), got / 1e9);
+        status = got == 0 ? "Checking the game files against Steam..." + (file != null ? "\n" + shortName(file) : "")
+                          : "Downloading from Steam" + (file != null ? "\n" + shortName(file) : "");
+        if (app != null && now - lastNote > 1000) { lastNote = now; DownloadService.update(app, detail, percent); }
         changed();
+    }
+    String shortName(String f) {
+        return installDir != null && f.startsWith(installDir) ? f.substring(installDir.length() + 1) : f;
     }
 
     // ---------- helpers ----------

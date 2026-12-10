@@ -289,7 +289,7 @@ public class LauncherActivity extends Activity {
 
     // ---------- download from Steam (SteamDownload.java) ----------
     SteamDownload.State shownState;
-    TextView steamStatus;
+    TextView steamStatus, steamDetail;
     android.widget.ProgressBar steamBar;
 
     /* found: the game is already here; the same download then checks every file against Steam and
@@ -325,6 +325,11 @@ public class LauncherActivity extends Activity {
             steamBar.setMax(1000);
             steamBar.setProgress((int) (sd.percent * 1000));
             page.addView(steamBar, lp(-1, 18, 4));
+            steamDetail = note(sd.state == SteamDownload.State.DONE ? "100%" : sd.detail);
+            steamDetail.setTextColor(CYAN);
+            steamDetail.setTypeface(Typeface.DEFAULT_BOLD);
+            page.addView(steamDetail);
+            if (sd.busy()) page.addView(note("You can take the headset off: the download keeps going while it sleeps."));
         }
         if (sd.state == SteamDownload.State.NEED_CODE) {
             android.widget.EditText code = field("Code", false);
@@ -399,6 +404,7 @@ public class LauncherActivity extends Activity {
             }
             if (steamStatus != null) steamStatus.setText(sd.status);
             if (steamBar != null) steamBar.setProgress((int) (sd.percent * 1000));
+            if (steamDetail != null) steamDetail.setText(sd.detail);
         });
     }
 

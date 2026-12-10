@@ -50,6 +50,7 @@ $man = "$dir\AndroidManifest.xml"
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
   <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
   <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" android:version="1" />
@@ -76,6 +77,8 @@ $man = "$dir\AndroidManifest.xml"
         <category android:name="com.oculus.intent.category.2D" />
       </intent-filter>
     </activity>
+    <!-- keeps "Download from Steam" going with the headset off (DownloadService.java) -->
+    <service android:name="com.bl2vrport.borderlands2vr.DownloadService" android:exported="false" />
     <profileable android:shell="true" />
     <!-- hybrid app (Meta): the game runs in its own process and is started on the main display
          (LauncherActivity.launch); otherwise it opens as a black rectangle inside the launcher panel -->
