@@ -293,8 +293,11 @@ SO(ovr_Lookup) { RET(OVR_UNSUPPORTED); }
 SO(ovr_GetHmdDesc) {
     uint64_t d = ARG(0);
     memset(GP(d), 0, 264);
-    M4(d) = 14;                                                   /* ovrHmd_CV1 */
-    snprintf(GP(d + 8), 64, "Oculus Rift CV1");
+    /* BL2VR_HMD_TYPE (test): 16 = ovrHmd_RiftS. The game has Rift S reticle materials and a Rift S
+     * HUD layout (GD_Globals ProteaUILayoutRiftSHUDDef); Rift S Touch is shaped like the Quest's */
+    static int ht = -1; if (ht < 0) { const char *e = getenv("BL2VR_HMD_TYPE"); ht = e ? atoi(e) : 14; host_log("ovr: headset type %d", ht); }
+    M4(d) = (uint32_t)ht;                                         /* 14 ovrHmd_CV1 */
+    snprintf(GP(d + 8), 64, ht == 16 ? "Oculus Rift S" : "Oculus Rift CV1");
     snprintf(GP(d + 72), 64, "Oculus VR");
     M2(d + 136) = 0x2833; M2(d + 138) = 0x0031;
     snprintf(GP(d + 140), 24, "BL2VRQUEST2");

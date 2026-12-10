@@ -27,11 +27,23 @@ void rt_add_table(const FnEnt *t, unsigned n) { if (ntables < 24) { tables[ntabl
  * the tables are complete (before guest threads start) and read-only after that. */
 static FnEnt *hash; static uint64_t hash_mask; static unsigned hash_built_for;
 static uint64_t hidx(uint64_t a) { return (a * 0x9E3779B97F4A7C15ULL) >> 20; }
+/* host replacements for guest functions reached by indirect / vtable calls (direct calls in the
+ * generated code are redirected at build time, tools\build-gen.ps1). Set before guest threads
+ * start; they win over the tables. The host function calls the generated f_X itself. */
+static FnEnt overrides[16]; static unsigned noverrides;
+void rt_override(uint64_t addr, GenFn fn) {
+    if (noverrides < 16) { overrides[noverrides].addr = addr; overrides[noverrides].fn = fn; noverrides++; hash_built_for = 0; }
+}
 static void hash_build(void) {
     table_counts[0] = gen_count;
-    unsigned total = 0; for (unsigned i = 0; i < ntables; i++) total += table_counts[i];
+    unsigned total = noverrides; for (unsigned i = 0; i < ntables; i++) total += table_counts[i];
     uint64_t size = 1; while (size < (uint64_t)total * 2) size <<= 1;
     FnEnt *h = calloc(size, sizeof *h);
+    for (unsigned k = 0; k < noverrides; k++) {
+        uint64_t j = hidx(overrides[k].addr) & (size - 1);
+        while (h[j].fn && h[j].addr != overrides[k].addr) j = (j + 1) & (size - 1);
+        if (!h[j].fn) h[j] = overrides[k];
+    }
     for (unsigned i = 0; i < ntables; i++)
         for (unsigned k = 0; k < table_counts[i]; k++) {
             uint64_t j = hidx(tables[i][k].addr) & (size - 1);

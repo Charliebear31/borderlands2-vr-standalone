@@ -624,3 +624,26 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   ask the reporter for log.txt (README Problems asks for it).
 - Steam "Check and repair" with the saved sign-in on 0.4: CONNECTING -> DONE in 8 s, no crash,
   steam-log.txt written. The reported disappearance (fresh download) is not reproduced.
+## 2026-12-10 (afternoon): one default, crosshair and left-hand hunts
+- Launcher: no Quest 2 / Quest 3 buttons (user). One "Reset to default settings" button (VR Settings);
+  defaults(s, reset) = the user's own settings for every headset (checked on the PC against the
+  headset's launcher.txt: identical). Installs still on the 0.3 Quest 3 preset (1.00/0/90 Hz) are moved
+  once (BL2VR_Q3_04); every finished Game Improvement switched on once (BL2VR_IMPROVEMENTS_04).
+- Each start keeps the previous log as log.old.txt (a launch sometimes stays black; user restarted
+  and the log was gone; cause unknown).
+- Crosshair ~2 deg right of the sights. Dead ends (each confirmed in the headset, all env-gated, harmless):
+  - UGlobalsDefinition::GetWeaponSpecificAimRotationOffset 0x140e223d0 (per weapon type table, Yaw
+    +455..+637): never called in play. Hook bl2vr_hook_140e223d0 (BL2VR_AIM_YAW_SCALE etc).
+  - BL2VR_HMD_TYPE=16 (Rift S): read at start, no change.
+  - AWillowPawn::GetAimDirection 0x140ef9b10 (vtable 0xbd8; controller vtable +0x480 gives the aim
+    rotator): never called. Hook via new rt_override() (rt.c, wins over the gen tables for indirect
+    calls) + build-gen.ps1 -D for direct calls (gen_202.c). BL2VR_AIM_TURN.
+  Next: find what places Protea_3DReticle (ReticleDef: TraceLength 4000, ReticleOffset 10) and what
+  fires: probably WillowWeapon / WillowPlayerController code; GetPhysicalFireStartLoc / GetAimGun
+  natives are candidates. Tools: scratchpad nativeslot.py (exec name -> slot, fn), vtslot2.py (all
+  vtables' entry at a slot), upkname.py (name index -> name).
+- Left hand on left grip: user wants the normal (flat) two-handed animation, as during a jump (B).
+  BL2VR_TWO_HAND_POSE=1 snapping looked like a floating hand. bAreArmsUsingMotionControllers=False on
+  WillowPlayerPawn: set (getall confirmed) but nothing changed. The arms switch between "Protea" VR
+  arms and legacy arms with SetDualWieldSwitch / SetLeftSideControl (DualWieldActionSkill
+  OnMidSkillSwitchToLegacyArmsAnimTree), not reachable from the console: needs a script patch.

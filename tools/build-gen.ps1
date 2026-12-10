@@ -67,6 +67,13 @@ for ($m = 0; $m -lt $Gen.Count; $m++) {
     # $env:BL2VR_WATCH_GEN=<module>: that module's code gets FGM_WHERE code watchpoints
     # (host: BL2VR_WATCH=addr,addr logs the registers when those guest instructions run)
     $w = if ($env:BL2VR_WATCH_GEN -and $leaf -eq $env:BL2VR_WATCH_GEN) { ' -DFGM_WHERE' } else { '' }
+    # guest-function hooks: calls to f_X in these exe files go to host bl2vr_hook_X, which calls f_X
+    # (host\script_patch.c). Only files that call it, never the one defining it (gen_190.c).
+    if ($m -eq 0) {
+      $bn = [IO.Path]::GetFileNameWithoutExtension($s)
+      if ($bn -eq 'gen_202' -or $bn -eq 'gen_213') { $w += ' -Df_140e223d0=bl2vr_hook_140e223d0' }
+      if ($bn -eq 'gen_202') { $w += ' -Df_140ef9b10=bl2vr_hook_140ef9b10' }   # AWillowPawn::GetAimDirection
+    }
     [void]$sb.AppendLine("  incl = -I$($Gen[$m] -replace '\\','/')$w")
   }
 }

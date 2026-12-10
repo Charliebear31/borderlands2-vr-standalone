@@ -74,8 +74,20 @@ public class LauncherActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         hookCrashes();
-        defaults(s, isQuest3() ? 3 : 2);
+        defaults(s, false);
         load();
+        /* 0.4: installs still on the 0.3 Quest 3 preset (100%, no upscaler, 90 Hz) get the defaults */
+        if (!"1".equals(s.get("BL2VR_Q3_04"))) {
+            if ("1.00".equals(s.get("BL2VR_RES_SCALE")) && "0".equals(s.get("BL2VR_UPSCALE")) && "90".equals(s.get("BL2VR_REFRESH")))
+                defaults(s, false);
+            s.put("BL2VR_Q3_04", "1");
+            save();
+        }
+        if (!"1".equals(s.get("BL2VR_IMPROVEMENTS_04"))) {
+            for (String k : READY_IMPROVEMENTS) s.put(k, "1");
+            s.put("BL2VR_IMPROVEMENTS_04", "1");
+            save();
+        }
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         // background: the launcher's own design until the game is found, then the game's own key art
@@ -471,17 +483,11 @@ public class LauncherActivity extends Activity {
     }
 
     void vrPage() {
-        page.addView(heading("Best settings"));
-        LinearLayout row = new LinearLayout(this);
-        Button q2 = bigButton("Best for Quest 2", CYAN, Color.BLACK);
-        Button q3 = bigButton("Best for Quest 3", CYAN, Color.BLACK);
-        q2.setOnClickListener(v -> { defaults(s, 2); save(); show(1); });
-        q3.setOnClickListener(v -> { defaults(s, 3); save(); show(1); });
-        LinearLayout.LayoutParams h = new LinearLayout.LayoutParams(0, dp(52), 1f); h.setMargins(0, 0, dp(8), 0);
-        row.addView(q2, h);
-        row.addView(q3, new LinearLayout.LayoutParams(0, dp(52), 1f));
-        page.addView(row);
-        page.addView(note("This headset: " + headsetName() + "."));
+        page.addView(heading("Default settings"));
+        Button reset = bigButton("Reset to default settings", CYAN, Color.BLACK);
+        reset.setOnClickListener(v -> { defaults(s, true); save(); show(1); });
+        page.addView(reset, lp(-1, 52, 0));
+        page.addView(note("Puts every setting here and in Game Improvements back to the defaults the port is tested with. This headset: " + headsetName() + "."));
 
         page.addView(heading("Picture"));
         slider("Render scale", "BL2VR_RES_SCALE", 50, 130, 5, "%", 100);
@@ -530,34 +536,38 @@ public class LauncherActivity extends Activity {
     }
 
     // ---------- settings ----------
-    static void defaults(Map<String, String> s, int quest) {
-        boolean q3 = quest == 3;
-        s.put("BL2VR_RES_SCALE", q3 ? "1.00" : "0.75");
-        s.put("BL2VR_UPSCALE", q3 ? "0" : "1.0");   // Quest 2: render 75%, upscaled to full size (about free, A/B 2026-12-09)
-        s.put("BL2VR_REFRESH", q3 ? "90" : "72");
-        s.put("BL2VR_PERF", q3 ? "2" : "3");
-        s.put("BL2VR_SHARPEN", q3 ? "2" : "1");
+    /* every finished Game Improvement: on by default (user 2026-12-10), and switched on once in 0.4
+     * for installs that kept older "off" values (onCreate, BL2VR_IMPROVEMENTS_04) */
+    static final String[] READY_IMPROVEMENTS = { "BL2VR_SPRINT", "BL2VR_HUD_TIGHT", "BL2VR_EXACT_AIM", "BL2VR_TWO_HAND", "BL2VR_SKIP_MOVIES" };
+    /* One set of defaults for every headset (user 2026-12-10: no Quest 2 / Quest 3 buttons, one reset
+     * to "the same default settings that are mine"): the settings the port is played and tested with
+     * on CharlieBear31's Quest 2. The 0.3 Quest 3 preset (100%, no upscaler, 90 Hz, all shadows) was
+     * reported laggy, low-res and with the eyes swapped on a Quest 3, and these were fine there.
+     * reset = also the Game Improvements (the Reset button); otherwise those keep what is saved. */
+    static void defaults(Map<String, String> s, boolean reset) {
+        s.put("BL2VR_RES_SCALE", "0.75");
+        s.put("BL2VR_UPSCALE", "1.0");   // render 75%, upscaled to full size (about free, A/B 2026-12-09)
+        s.put("BL2VR_REFRESH", "72");
+        s.put("BL2VR_PERF", "3");
+        s.put("BL2VR_SHARPEN", "1");
         s.put("BL2VR_FFR", "0");   // foveation: slower on Quest 2 and black patches (NOTES.md), no launcher choice
-        s.put("BL2VR_OUTLINE", q3 ? "2.0" : "1.4");
-        s.put("ini [SystemSettings] MaxDrawDistanceScale", q3 ? "1.0" : "0.75");
-        /* FXAA: tested 2026-12-10 on the Quest 2 with the whole Quest 3 preset + FXAA: the eyes were
-         * fine, so FXAA is not the Quest 3 eye-swap report's cause */
-        s.put("ini [SystemSettings] FXAA", q3 ? "True" : "False");
-        s.put("ini [SystemSettings] SkeletalMeshLODBias", q3 ? "0" : "1");
-        s.put("ini [SystemSettings] ParticleLODBias", q3 ? "0" : "1");
-        s.put("ini [SystemSettings] DynamicShadows", q3 ? "True" : "False");
-        s.put("ini [SystemSettings] LightEnvironmentShadows", q3 ? "True" : "False");
+        s.put("BL2VR_OUTLINE", "1.4");
+        s.put("ini [SystemSettings] MaxDrawDistanceScale", "0.75");
+        s.put("ini [SystemSettings] FXAA", "False");
+        s.put("ini [SystemSettings] SkeletalMeshLODBias", "1");
+        s.put("ini [SystemSettings] ParticleLODBias", "1");
+        s.put("ini [SystemSettings] DynamicShadows", "False");
+        s.put("ini [SystemSettings] LightEnvironmentShadows", "False");
         s.put("ini [SystemSettings] AmbientOcclusion", "False");
         s.put("ini [SystemSettings] bAllowWholeSceneDominantShadows", "False");
-        s.put("ini [SystemSettings] DetailMode", q3 ? "2" : "0");
-        s.put("ini [SystemSettings] MaxAnisotropy", q3 ? "4" : "2");
-        // first boot = the settings the port is played and tested with (CharlieBear31's headset, 2026-12-10):
-        // sprint, tighter HUD at 100%, exact aim, two-handed guns and movie skip on; the rest off
-        for (String k : new String[] { "BL2VR_SPRINT", "BL2VR_HUD_TIGHT", "BL2VR_EXACT_AIM", "BL2VR_TWO_HAND", "BL2VR_SKIP_MOVIES" })
-            if (!s.containsKey(k)) s.put(k, "1");
-        for (String k : new String[] { "BL2VR_FLAT_CUTSCENES", "BL2VR_HAND_LOOT", "BL2VR_MANUAL_RELOAD", "BL2VR_REAL_SCOPES", "BL2VR_HIP_MAG" })
-            if (!s.containsKey(k)) s.put(k, "0");
-        if (!s.containsKey("BL2VR_HUD_SCALE")) s.put("BL2VR_HUD_SCALE", "1.00");
+        s.put("ini [SystemSettings] DetailMode", "0");
+        s.put("ini [SystemSettings] MaxAnisotropy", "2");
+        // every finished improvement on (sprint, tighter HUD at 100%, exact aim, two-handed guns, movie skip)
+        for (String k : READY_IMPROVEMENTS)
+            if (reset || !s.containsKey(k)) s.put(k, "1");
+        for (String k : new String[] { "BL2VR_HAND_LOOT", "BL2VR_MANUAL_RELOAD", "BL2VR_REAL_SCOPES", "BL2VR_HIP_MAG" })
+            if (reset || !s.containsKey(k)) s.put(k, "0");
+        if (reset || !s.containsKey("BL2VR_HUD_SCALE")) s.put("BL2VR_HUD_SCALE", "1.00");
     }
 
     File file() { return new File(getExternalFilesDir(null), "launcher.txt"); }

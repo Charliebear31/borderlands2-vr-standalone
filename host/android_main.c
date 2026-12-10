@@ -41,6 +41,9 @@ static void *log_pump(void *p) {
 }
 static void log_start(const char *dir) {
     char p[512]; snprintf(p, sizeof p, "%s/log.txt", dir ? dir : "/sdcard");
+    /* the previous run's log stays as log.old.txt (a launch that stayed black was restarted, and
+     * its log was gone: user 2026-12-10 "black screen ... it happens sometimes") */
+    { char o[520]; snprintf(o, sizeof o, "%s/log.old.txt", dir ? dir : "/sdcard"); rename(p, o); }
     logf_ = fopen(p, "w");
     int fds[2]; if (pipe(fds)) return;
     dup2(fds[1], 2); dup2(fds[1], 1);
