@@ -597,3 +597,24 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   to (0,0,0) (class default (10,0,0)); ArmsOffset (0,10,0), AimArmsOffset (-33,0,-3) are class
   defaults. MotionControllerOculus etc. are only the controller meshes. Property reader:
   scratchpad upkprops.py (export table + tagged properties; not in the repo yet).
+
+## 2026-12-10 (night): player reports, version 0.4 (headset charging, nothing tested on it)
+- Quest 3 report: "eyes rendered opposite" with the launcher's Quest 3 preset, fine with the Quest 2
+  preset on the same headset. Both xr_submit paths (upscaler and plain copy) read eye e from layer
+  eye e; no swap found by reading. Prime suspect: FXAA=True, which only the Quest 3 preset set;
+  Gearbox's [SystemSettingsPCVR] always forces FXAA=False, so UE3's FXAA never ran in stereo.
+  0.4: FXAA False in both presets and once for every 0.3 install (launcher key BL2VR_FIX_04);
+  toggle text says experimental. xr: first-frame log of both eyes (texture, region, FOV).
+  To confirm on the Quest 2: push scratchpad env-fxaa.txt (only FXAA=True) as env.txt, start the
+  game, take shot.req + shotR.req in a level; if the eyes look swapped FXAA is it. If not, try
+  env-q3.txt (whole Quest 3 preset) and bisect. Restore env.txt afterwards.
+- Steam report: "the window just disappears" while downloading. Cause not found. Hardening:
+  - uncaught exceptions (any thread) -> files/launcher-crash.txt, shown on the Play page next start;
+  - files/steam-log.txt: every download state change (status lines only, no password/token);
+  - largeHeap; DownloadService started with startService after the state is busy (was
+    startForegroundService before set(CONNECTING): a quick failure could stop it before
+    startForeground, which Android punishes by closing the app); notification cancelled on stop;
+  - DepotDownloader progress callbacks wrapped (they run on its threads).
+  To reproduce: Check and repair from Steam on the headset with the saved sign-in, watch logcat
+  bl2vr-steam and AndroidRuntime.
+- README: "Problems" section (swapped eyes -> FXAA off; where the crash/steam logs are).

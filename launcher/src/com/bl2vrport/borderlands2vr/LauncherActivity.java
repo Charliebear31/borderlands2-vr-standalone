@@ -313,7 +313,7 @@ public class LauncherActivity extends Activity {
         if (crash.isFile()) {
             page.addView(heading("The launcher closed last time"));
             page.addView(note("Sorry! The reason was saved in Android/data/" + getPackageName() + "/files/launcher-crash.txt. "
-                    + "Please send that file with your report so it can be fixed."));
+                    + "Please send that file (and steam-log.txt next to it, if you were downloading) with your report so it can be fixed."));
             Button ok = bigButton("OK, hide this", 0xFF3A4048, TEXT);
             ok.setOnClickListener(v -> {
                 File old = new File(crash.getPath() + ".old");

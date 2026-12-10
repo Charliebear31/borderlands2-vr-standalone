@@ -54,6 +54,12 @@ Expect about 22-27 fps in a level on a Quest 2. The first launch takes longer; l
    - `DLC`
 5. Open the app again. The launcher says the game was found; press Launch Game.
 
+## Problems
+
+- **The two eyes look swapped or wrong:** VR Settings, turn off "Smooth edges (FXAA)", or press "Best for Quest 2". Version 0.4 turns FXAA off for everyone once.
+- **The launcher closes by itself:** open it again. The Play page then says where the reason was saved: `Android/data/com.bl2vrport.borderlands2vr/files/launcher-crash.txt`. Please attach that file, and `steam-log.txt` from the same folder if you were downloading, to an issue on this page.
+- **The game is slow or blurry:** lower "Render scale" a little and keep the Upscaler on. Settings take effect the next time the game starts.
+
 ## Building
 
 The build scripts are Windows PowerShell and still use the paths of the machine they were written on (`C:\Users\...\pvz-wiiu-port`, `E:\bl2vr`). Edit the paths at the top of each script for your machine.

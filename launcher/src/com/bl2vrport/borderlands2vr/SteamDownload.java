@@ -123,7 +123,22 @@ public final class SteamDownload implements IDownloadListener {
 
     public void setListener(Listener l) { listener = l; }
     void changed() { Listener l = listener; if (l != null) l.changed(); }
-    void set(State s, String msg) { state = s; status = msg; android.util.Log.i("bl2vr-steam", s + ": " + msg); changed(); }
+    void set(State s, String msg) { state = s; status = msg; android.util.Log.i("bl2vr-steam", s + ": " + msg); stepLog(s + ": " + msg); changed(); }
+
+    /* each step also goes to <files>/steam-log.txt (the last ~64 KB), so a player with no PC can
+     * send what happened; never the password or the sign-in token, only the status lines */
+    synchronized void stepLog(String line) {
+        try {
+            File dir = app == null ? null : app.getExternalFilesDir(null);
+            if (dir == null) return;
+            File f = new File(dir, "steam-log.txt");
+            if (f.length() > 64 * 1024) { File o = new File(dir, "steam-log.old.txt"); o.delete(); f.renameTo(o); }
+            try (FileOutputStream o = new FileOutputStream(f, true)) {
+                o.write((new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date())
+                        + "  " + line.replace('\n', ' ') + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignored) { }
+    }
 
     public boolean busy() { return state != State.IDLE && state != State.DONE && state != State.FAILED; }
 
