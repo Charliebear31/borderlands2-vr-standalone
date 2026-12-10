@@ -1,0 +1,77 @@
+<p align="center"><img src="docs/banner.png" alt="Borderlands 2 VR Standalone" width="720"></p>
+
+# Borderlands 2 VR Standalone
+
+Run **your own copy** of Borderlands 2 VR (PC, Steam) natively on a **Meta Quest 2**, with no PC and no streaming.
+
+This repository contains **no game files and no game code**. You need to own Borderlands 2 VR on Steam (app 991260). The game's own files are copied to the headset, and this port runs them there.
+
+Port by CharlieBear31.
+
+## Screenshots
+
+Taken on a Quest 2 (left eye).
+
+<p align="center">
+  <img src="screenshots/quest-4.png" alt="Marcus's gun shop" width="32%">
+  <img src="screenshots/quest-1.png" alt="Main menu" width="32%">
+  <img src="screenshots/quest-5.png" alt="Snowy forest at night" width="32%">
+</p>
+
+## How it works
+
+- **Recompiler:** the game's x86-64 Windows exe (Unreal Engine 3) and its DLLs are statically recompiled to C (`tools/pc2c64.py`, with Ghidra used for function and switch recovery), then compiled for arm64 Android.
+- **Windows calls:** Windows, Steam, XAudio2 and DirectInput calls go to small replacement layers in `host/`.
+- **Graphics:** Direct3D 11 runs on the Quest's Vulkan driver through DXVK (`dxvk/` holds the few files changed for Android and for tile-based GPUs).
+- **VR:** the game's own OpenVR use is translated to OpenXR (`host/shims_openvr.c`, `host/shims_ovr.c`, `host/xr_quest.c`). The game still does its own stereo rendering, motion controls and VR menus.
+- **Launcher:** an Android launcher (`launcher/`) checks for the game files and holds the settings: render scale, upscaler, sharpening, refresh rate and more.
+
+## Features
+
+- **Upscaler:** render at 75% and upscale to the full headset size (a Catmull-Rom render pass at almost no cost)
+- **Two-handed guns:** hold left grip near the gun to use the game's own left-hand IK pose
+- **Controls:** sprint on the left stick click, skip videos with A
+- **Compositor sharpening:** the headset's own sharpening, on top of the upscaler
+- **Launcher music:** the main menu theme, from your own game files
+
+Expect about 18-20 fps in busy areas on a Quest 2. It's still a work in progress.
+
+## Installing (players)
+
+1. Install the APK from the [Releases](../../releases) page (or SideQuest).
+2. Open the app once and allow file access. That creates `/sdcard/Borderlands2VR/` on the headset.
+3. Copy these folders from `steamapps\common\Borderlands 2 VR` into `/sdcard/Borderlands2VR/`. You need about 10.8 GB free on the headset.
+   - `Binaries`
+   - `Engine`
+   - `Gearbox`
+   - `WillowGame`
+   - `DLC`
+4. Open the app again. The launcher says the game was found; press Launch Game.
+
+## Building
+
+The build scripts are Windows PowerShell and still use the paths of the machine they were written on (`C:\Users\...\pvz-wiiu-port`, `E:\bl2vr`). Edit the paths at the top of each script for your machine.
+
+**You need:**
+- Android SDK and NDK (r30)
+- JDK
+- Python 3
+- Ghidra
+- MSYS2 (ffmpeg, git)
+- your own copy of the game
+
+**Steps:**
+1. Recompile your copy of the exe and DLLs to C. `tools/regen.ps1` and `tools/dlls.ps1` read them from your Steam folder; the output goes to `E:\bl2vr\gen` and is never committed.
+2. Build DXVK for arm64 with the overlay files: `tools/build-dxvk.ps1`.
+3. Build the APK: `tools/build-quest.ps1`. The result is `E:\bl2vr\build-a64\bl2vr-quest.apk`.
+
+The recompiled C is a translation of Gearbox's exe, so it is never put in this repository or in releases. Build it from your own copy.
+
+`NOTES.md` is the full development log: what was found, what was tried, and why.
+
+## License
+
+- **Your code here:** MIT, see `LICENSE`.
+- **Third-party parts:** they keep their own licenses, see `THIRD-PARTY.md`.
+
+Borderlands is a trademark of Gearbox Software. This project is not affiliated with or endorsed by Gearbox Software, 2K or Take-Two Interactive.

@@ -1,0 +1,20 @@
+# Gearbox/2K art (key art, logo): kept local, not published
+art/
+launcher/assets/
+
+# dumps and debug captures from the game
+/imports.txt
+/quest-*.png
+/quest-*.jpg
+*.ppm
+
+# build output and generated game code (lives outside the repo, but just in case)
+gen/
+build*/
+*.apk
+*.so
+*.keystore
+
+# tools' own folders
+.ua/
+__pycache__/
