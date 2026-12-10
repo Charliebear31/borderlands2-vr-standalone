@@ -24,7 +24,7 @@ namespace dxvk {
    * when its shader is created (the game has ~20000 shaders: 300 MB of SPIR-V uncompressed).
    * Entries are zlib-compressed (the system's libz.so, opened at run time); without it the
    * cache is off. New shaders are appended; a cut-off last entry (the game closed mid-write) is
-   * cut away. BL2VR_NO_SPVC=1 turns it off. */
+   * cut away. Off by default; BL2VR_SPVC=1 turns it on (see the constructor). */
   class SpirvDiskCache {
     typedef int (*CompressFn)(unsigned char*, unsigned long*, const unsigned char*, unsigned long, int);
     typedef int (*UncompressFn)(unsigned char*, unsigned long*, const unsigned char*, unsigned long);
@@ -145,8 +145,10 @@ namespace dxvk {
 
     SpirvDiskCache() {
       const char* dir = std::getenv("DXVK_STATE_CACHE_PATH");
-      const char* off = std::getenv("BL2VR_NO_SPVC");
-      if (!dir || !*dir || (off && *off == '1')) return;
+      /* off unless BL2VR_SPVC=1: measured 2026-12-10, 21960 shaders = 120 MB, and reading them
+       * back cost about what converting did (title menu 89 s vs 77-82 s without it) */
+      const char* on = std::getenv("BL2VR_SPVC");
+      if (!dir || !*dir || !(on && *on == '1')) return;
       void* z = ::dlopen("libz.so", RTLD_NOW);
       if (z) {
         m_compress = (CompressFn)::dlsym(z, "compress2");

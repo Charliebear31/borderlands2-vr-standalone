@@ -548,3 +548,22 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   the launcher quiet (one try per launcher run).
 - Crosshair: SetHUDOffset exists (two values, XOffset and YOffset); "SetHUDOffset -100 0" gave
   "Bad or missing property 'YOffset'". Parked by the user before the next format was tried.
+
+## 2026-12-10 early: frame rate 17 -> 22-27 fps, launch 98-117 s -> 77-82 s
+- pc2c64 promoted RAX..R15 as range(0, 0x80): wrong, Ghidra puts R8..R15 at 0x80..0xb8. Fixed for
+  the exe and the DLLs (dlls step: rerun pc2c64 only, p-code is already exported). Game thread
+  87% -> 31% busy in a level, but fps stayed 17: the stages took turns.
+- Off-CPU profile (simpleperf --trace-offcpu --call-graph fp, works on the game): rendering thread
+  55% in vkWaitForFences in xr_submit (the copy fence covers the whole frame's GPU work), game
+  thread 70% waiting for it. Fix: frame end on a helper thread (xr_quest.c fin_main): it waits the
+  fence, releases, xrEndFrame, then begins the next frame; views sent = the layer's RenderPose
+  (matches the located view within 0.4 mm / 0.04 deg at rest). BL2VR_ASYNC_END=0 = old path.
+  Level 22-27 fps, user: picture looks right.
+- Launch: DXVK's state cache recompiled ~2700 pipelines every start (Adreno compiler, 5 threads).
+  dxvk_pipecache.cpp now loads/saves the VkPipelineCache (app_process64.vkpc, ~10.6 MB):
+  title menu 77-82 s. A DXBC->SPIR-V cache (app_process64.spvc) was tried: 21960 shaders,
+  120 MB zlib, no gain (89 s); off unless BL2VR_SPVC=1.
+- Launch timeline (host log now has [seconds]): 0-3 s program/DLLs/Vulkan, 3-25 s the game's
+  initial load (161294 objects), 25-44 s legal screen, 44-80 s nothing logged until the title.
+- Menu pointer follows the last controller that pulled its trigger (the game's own behaviour);
+  locking it to one hand was offered, no answer yet.
