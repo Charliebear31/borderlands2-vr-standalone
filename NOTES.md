@@ -567,3 +567,9 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   initial load (161294 objects), 25-44 s legal screen, 44-80 s nothing logged until the title.
 - Menu pointer follows the last controller that pulled its trigger (the game's own behaviour);
   locking it to one hand was offered, no answer yet.
+- GPU after the frame-end fix: 99% busy at 24-27 fps. BL2VR_GPU_PROF + RP_STATS (big pass ends now
+  logged by DxvkContext operation): per frame ~1 main scene pass 12-13 ms (~500 draws), 5 short
+  reopenings of the fp16 scene + depth 9.3 ms (load+store bandwidth), 14 framebuffer switches,
+  7 copies of the bound scene colour/depth (UE3 scene colour/depth resolves for translucency,
+  distortion, soft particles), 4 clears of other targets (folded into the next pass, not waste).
+  The reopenings follow from in-pass copies Vulkan cannot do; no look-preserving cut found yet.

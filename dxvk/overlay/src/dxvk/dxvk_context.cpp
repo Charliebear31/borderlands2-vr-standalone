@@ -14,6 +14,9 @@
 #include "dxvk_main.h"
 
 namespace dxvk {
+
+  // bl2vr (BL2VR_RP_STATS=1): the operation about to end a render pass (bl2vrCountSpill)
+  static thread_local const char* bl2vrSpillWhy = "?";
   
   DxvkContext::DxvkContext(const Rc<DxvkDevice>& device)
   : m_device      (device),
@@ -74,7 +77,7 @@ namespace dxvk {
   
   
   Rc<DxvkCommandList> DxvkContext::endRecording() {
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "endRecording"; this->spillRenderPass(true);
     this->flushSharedImages();
 
     m_sdmaBarriers.recordCommands(m_cmd);
@@ -277,7 +280,7 @@ namespace dxvk {
     const VkComponentMapping&   srcMapping,
     const VkImageBlit&          region,
           VkFilter              filter) {
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "blitImage"; this->spillRenderPass(true);
     this->prepareImage(m_execBarriers, dstImage, vk::makeSubresourceRange(region.dstSubresource));
     this->prepareImage(m_execBarriers, srcImage, vk::makeSubresourceRange(region.srcSubresource));
 
@@ -309,7 +312,7 @@ namespace dxvk {
     const Rc<DxvkImage>&        image,
           VkImageLayout         layout) {
     if (image->info().layout != layout) {
-      this->spillRenderPass(true);
+      bl2vrSpillWhy = "changeImageLayout"; this->spillRenderPass(true);
 
       VkImageSubresourceRange subresources = image->getAvailableSubresources();
 
@@ -337,7 +340,7 @@ namespace dxvk {
           VkDeviceSize          offset,
           VkDeviceSize          length,
           uint32_t              value) {
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "clearBuffer"; this->spillRenderPass(true);
     
     length = align(length, sizeof(uint32_t));
     auto slice = buffer->getSliceHandle(offset, length);
@@ -366,7 +369,7 @@ namespace dxvk {
           VkDeviceSize          offset,
           VkDeviceSize          length,
           VkClearColorValue     value) {
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "clearBufferView"; this->spillRenderPass(true);
     this->unbindComputePipeline();
 
     // The view range might have been invalidated, so
@@ -440,7 +443,7 @@ namespace dxvk {
     const Rc<DxvkImage>&            image,
     const VkClearColorValue&        value,
     const VkImageSubresourceRange&  subresources) {
-    this->spillRenderPass(false);
+    bl2vrSpillWhy = "clearColorImage"; this->spillRenderPass(false);
 
     VkImageLayout imageLayoutClear = image->pickLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
@@ -470,7 +473,7 @@ namespace dxvk {
     const Rc<DxvkImage>&            image,
     const VkClearDepthStencilValue& value,
     const VkImageSubresourceRange&  subresources) {
-    this->spillRenderPass(false);
+    bl2vrSpillWhy = "clearDepthStencilImage"; this->spillRenderPass(false);
     
     m_execBarriers.recordCommands(m_cmd);
 
@@ -502,7 +505,7 @@ namespace dxvk {
   void DxvkContext::clearCompressedColorImage(
     const Rc<DxvkImage>&            image,
     const VkImageSubresourceRange&  subresources) {
-    this->spillRenderPass(false);
+    bl2vrSpillWhy = "clearCompressedColorImage"; this->spillRenderPass(false);
 
     VkImageLayout layout = image->pickLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
@@ -601,11 +604,11 @@ namespace dxvk {
       // 3) The clear gets executed separately, in which case updateFramebuffer
       //    will indirectly emit barriers for the given render target.
       // If there is overlap, we need to explicitly transition affected attachments.
-      this->spillRenderPass(true);
+      bl2vrSpillWhy = "clearRenderTarget"; this->spillRenderPass(true);
       this->prepareImage(m_execBarriers, imageView->image(), imageView->subresources(), false);
     } else if (!m_state.om.framebuffer->isWritable(attachmentIndex, clearAspects)) {
       // We cannot inline clears if the clear aspects are not writable
-      this->spillRenderPass(true);
+      bl2vrSpillWhy = "clearRenderTarget"; this->spillRenderPass(true);
     }
 
     if (m_flags.test(DxvkContextFlag::GpRenderPassBound)) {
@@ -659,7 +662,7 @@ namespace dxvk {
     if (numBytes == 0)
       return;
     
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "copyBuffer"; this->spillRenderPass(true);
     
     auto dstSlice = dstBuffer->getSliceHandle(dstOffset, numBytes);
     auto srcSlice = srcBuffer->getSliceHandle(srcOffset, numBytes);
@@ -732,7 +735,7 @@ namespace dxvk {
           VkDeviceSize          srcOffset,
           VkDeviceSize          rowAlignment,
           VkDeviceSize          sliceAlignment) {
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "copyBufferToImage"; this->spillRenderPass(true);
     this->prepareImage(m_execBarriers, dstImage, vk::makeSubresourceRange(dstSubresource));
 
     auto srcSlice = srcBuffer->getSliceHandle(srcOffset, 0);
@@ -830,7 +833,7 @@ namespace dxvk {
         seen.clear();
       }
     }
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "copyImage"; this->spillRenderPass(true);
 
     if (this->copyImageClear(dstImage, dstSubresource, dstOffset, extent, srcImage, srcSubresource))
       return;
@@ -935,7 +938,7 @@ namespace dxvk {
           VkImageSubresourceLayers srcSubresource,
           VkOffset3D            srcOffset,
           VkExtent3D            srcExtent) {
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "copyImageToBuffer"; this->spillRenderPass(true);
     this->prepareImage(m_execBarriers, srcImage, vk::makeSubresourceRange(srcSubresource));
 
     auto dstSlice = dstBuffer->getSliceHandle(dstOffset, 0);
@@ -997,7 +1000,7 @@ namespace dxvk {
           VkOffset2D            srcOffset,
           VkExtent2D            srcExtent,
           VkFormat              format) {
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "copyDepthStencilImageToPackedBuffer"; this->spillRenderPass(true);
     this->prepareImage(m_execBarriers, srcImage, vk::makeSubresourceRange(srcSubresource));
 
     this->unbindComputePipeline();
@@ -1115,7 +1118,7 @@ namespace dxvk {
           VkExtent3D            srcSize,
           VkExtent3D            extent,
           VkDeviceSize          elementSize) {
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "copyPackedBufferImage"; this->spillRenderPass(true);
     this->unbindComputePipeline();
 
     auto dstBufferSlice = dstBuffer->getSliceHandle(dstBufferOffset, elementSize * util::flattenImageExtent(dstSize));
@@ -1279,7 +1282,7 @@ namespace dxvk {
           VkOffset2D            srcOffset,
           VkExtent2D            srcExtent,
           VkFormat              format) {
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "copyPackedBufferToDepthStencilImage"; this->spillRenderPass(true);
     this->prepareImage(m_execBarriers, dstImage, vk::makeSubresourceRange(dstSubresource));
 
     this->unbindComputePipeline();
@@ -1470,7 +1473,7 @@ namespace dxvk {
     // discarding those. Also, force reinitialization even if the image is bound
     // as a render target, which may have niche use cases for depth buffers.
     if (viewUsage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
-      this->spillRenderPass(true);
+      bl2vrSpillWhy = "discardImageView"; this->spillRenderPass(true);
       this->deferDiscard(imageView, discardAspects);
     }
   }
@@ -1693,7 +1696,7 @@ namespace dxvk {
     if (imageView->info().numLevels <= 1)
       return;
     
-    this->spillRenderPass(false);
+    bl2vrSpillWhy = "generateMipmaps"; this->spillRenderPass(false);
 
     m_execBarriers.recordCommands(m_cmd);
     
@@ -1852,7 +1855,7 @@ namespace dxvk {
     const Rc<DxvkImage>&            srcImage,
     const VkImageResolve&           region,
           VkFormat                  format) {
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "resolveImage"; this->spillRenderPass(true);
     this->prepareImage(m_execBarriers, dstImage, vk::makeSubresourceRange(region.dstSubresource));
     this->prepareImage(m_execBarriers, srcImage, vk::makeSubresourceRange(region.srcSubresource));
 
@@ -1885,7 +1888,7 @@ namespace dxvk {
     const VkImageResolve&           region,
           VkResolveModeFlagBitsKHR  depthMode,
           VkResolveModeFlagBitsKHR  stencilMode) {
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "resolveDepthStencilImage"; this->spillRenderPass(true);
     this->prepareImage(m_execBarriers, dstImage, vk::makeSubresourceRange(region.dstSubresource));
     this->prepareImage(m_execBarriers, srcImage, vk::makeSubresourceRange(region.srcSubresource));
 
@@ -1939,7 +1942,7 @@ namespace dxvk {
     const VkImageSubresourceRange&  dstSubresources,
           VkImageLayout             srcLayout,
           VkImageLayout             dstLayout) {
-    this->spillRenderPass(false);
+    bl2vrSpillWhy = "transformImage"; this->spillRenderPass(false);
     
     if (srcLayout != dstLayout) {
       m_execBarriers.recordCommands(m_cmd);
@@ -2109,7 +2112,7 @@ namespace dxvk {
         
         return;
       } else if (entry.imageView->checkSubresourceOverlap(imageView)) {
-        this->spillRenderPass(false);
+        bl2vrSpillWhy = "deferClear"; this->spillRenderPass(false);
         break;
       }
     }
@@ -2128,7 +2131,7 @@ namespace dxvk {
         entry.clearAspects &= ~discardAspects;
         return;
       } else if (entry.imageView->checkSubresourceOverlap(imageView)) {
-        this->spillRenderPass(false);
+        bl2vrSpillWhy = "deferDiscard"; this->spillRenderPass(false);
         break;
       }
     }
@@ -2185,7 +2188,7 @@ namespace dxvk {
       // Suspend render pass so that we don't mess with the
       // currently bound transform feedback counter buffers
       if (m_flags.test(DxvkContextFlag::GpXfbActive))
-        this->spillRenderPass(true);
+        bl2vrSpillWhy = "updateBuffer"; this->spillRenderPass(true);
 
       // As an optimization, allocate a free slice and perform
       // the copy in the initialization command buffer instead
@@ -2195,7 +2198,7 @@ namespace dxvk {
 
       this->invalidateBuffer(buffer, bufferSlice);
     } else {
-      this->spillRenderPass(true);
+      bl2vrSpillWhy = "updateBuffer"; this->spillRenderPass(true);
     
       bufferSlice = buffer->getSliceHandle(offset, size);
       cmdBuffer   = DxvkCmdBuffer::ExecBuffer;
@@ -2256,7 +2259,7 @@ namespace dxvk {
     const void*                     data,
           VkDeviceSize              pitchPerRow,
           VkDeviceSize              pitchPerLayer) {
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "updateImage"; this->spillRenderPass(true);
 
     // Prepare the image layout. If the given extent covers
     // the entire image, we may discard its previous contents.
@@ -2634,7 +2637,7 @@ namespace dxvk {
   
   
   void DxvkContext::signalGpuEvent(const Rc<DxvkGpuEvent>& event) {
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "signalGpuEvent"; this->spillRenderPass(true);
     
     DxvkGpuEventHandle handle = m_common->eventPool().allocEvent();
 
@@ -2653,7 +2656,7 @@ namespace dxvk {
     // The resources in the std::vectors above are called-out
     // explicitly in the API for barrier and tracking purposes
     // since they're being used bindlessly.
-    this->spillRenderPass(true);
+    bl2vrSpillWhy = "launchCuKernelNVX"; this->spillRenderPass(true);
 
     VkPipelineStageFlags srcStages = 0;
     VkAccessFlags srcAccess = 0;
@@ -3140,7 +3143,7 @@ namespace dxvk {
       attachmentIndex = -1;
 
     if (attachmentIndex < 0) {
-      this->spillRenderPass(false);
+      bl2vrSpillWhy = "clearImageViewFb"; this->spillRenderPass(false);
 
       if (m_execBarriers.isImageDirty(
           imageView->image(),
@@ -3227,7 +3230,7 @@ namespace dxvk {
           VkOffset3D            offset,
           VkExtent3D            extent,
           VkClearValue          value) {
-    this->spillRenderPass(false);
+    bl2vrSpillWhy = "clearImageViewCs"; this->spillRenderPass(false);
     this->unbindComputePipeline();
     
     if (m_execBarriers.isImageDirty(
@@ -4009,26 +4012,24 @@ namespace dxvk {
   }
   
   
-  // bl2vr (BL2VR_RP_STATS=1): who ends render passes on big (eye-size) targets; offsets in this .so
-  static void bl2vrCountSpill(void* ret) {
-    static std::atomic<uintptr_t> addr[32];
-    static std::atomic<uint32_t>  cnt[32];
-    static std::atomic<uint64_t>  last { 0 };
-    uintptr_t a = uintptr_t(ret);
-    for (uint32_t i = 0; i < 32; i++) {
-      uintptr_t cur = addr[i].load();
-      if (cur == a || (cur == 0 && addr[i].compare_exchange_strong(cur, a)) || cur == a) { cnt[i]++; break; }
+  // bl2vr (BL2VR_RP_STATS=1): which DxvkContext operation ends render passes on big (eye-size)
+  // targets. Every spillRenderPass call site sets bl2vrSpillWhy to its function's name first.
+  static void bl2vrCountSpill(const char* why) {
+    static std::atomic<const char*> name[48];
+    static std::atomic<uint32_t>    cnt[48];
+    static std::atomic<uint64_t>    last { 0 };
+    for (uint32_t i = 0; i < 48; i++) {
+      const char* cur = name[i].load();
+      if (cur == why || (cur == nullptr && name[i].compare_exchange_strong(cur, why)) || cur == why) { cnt[i]++; break; }
     }
     uint64_t now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     uint64_t prev = last.load();
     if (now >= prev + 5 && last.compare_exchange_strong(prev, now) && prev) {
-      Dl_info info = { };
-      dladdr((void*) &bl2vrCountSpill, &info);
-      std::string s = "bl2vr: big render pass ends by caller (offset:count):";
-      for (uint32_t i = 0; i < 32; i++) {
-        uintptr_t v = addr[i].load();
+      std::string s = "bl2vr: big render pass ends in 5 s by operation:";
+      for (uint32_t i = 0; i < 48; i++) {
+        const char* v = name[i].load();
         if (!v) break;
-        s += str::format(" ", std::hex, v - uintptr_t(info.dli_fbase), std::dec, ":", cnt[i].exchange(0));
+        s += str::format(" ", v, ":", cnt[i].exchange(0));
       }
       Logger::info(s);
     }
@@ -4039,7 +4040,8 @@ namespace dxvk {
     if (m_flags.test(DxvkContextFlag::GpRenderPassBound)) {
       static const bool rpStats = getenv("BL2VR_RP_STATS") != nullptr;
       if (rpStats && m_state.om.framebuffer != nullptr && m_state.om.framebuffer->size().width >= 1600)
-        bl2vrCountSpill(__builtin_return_address(0));
+        bl2vrCountSpill(bl2vrSpillWhy);
+      bl2vrSpillWhy = "?";
       m_flags.clr(DxvkContextFlag::GpRenderPassBound);
 
       this->pauseTransformFeedback();
@@ -4393,7 +4395,7 @@ namespace dxvk {
       // This is necessary because we'll only do hazard
       // tracking if the active pipeline has side effects
       if (!m_barrierControl.test(DxvkBarrierControl::IgnoreGraphicsBarriers))
-        this->spillRenderPass(true);
+        bl2vrSpillWhy = "updateGraphicsPipeline"; this->spillRenderPass(true);
     }
 
     if (m_state.gp.pipeline->layout()->pushConstRange().size)
@@ -4671,7 +4673,7 @@ namespace dxvk {
     if (m_flags.test(DxvkContextFlag::GpDirtyFramebuffer)) {
       m_flags.clr(DxvkContextFlag::GpDirtyFramebuffer);
 
-      this->spillRenderPass(true);
+      bl2vrSpillWhy = "updateFramebuffer"; this->spillRenderPass(true);
 
       auto fb = m_device->createFramebuffer(m_state.om.renderTargets);
       this->updateRenderTargetLayouts(fb, m_state.om.framebuffer);
@@ -4845,7 +4847,7 @@ namespace dxvk {
 
     // Flush clears if there are any since they may affect the image
     if (!m_deferredClears.empty() && flushClears)
-      this->spillRenderPass(false);
+      bl2vrSpillWhy = "prepareImage"; this->spillRenderPass(false);
 
     // All images are in their default layout for suspended passes
     if (!m_flags.test(DxvkContextFlag::GpRenderPassSuspended))
@@ -5059,7 +5061,7 @@ namespace dxvk {
   
   
   bool DxvkContext::commitComputeState() {
-    this->spillRenderPass(false);
+    bl2vrSpillWhy = "commitComputeState"; this->spillRenderPass(false);
 
     if (m_flags.test(DxvkContextFlag::CpDirtyPipeline)) {
       if (unlikely(!this->updateComputePipeline()))
@@ -5393,7 +5395,7 @@ namespace dxvk {
     // and execution barriers, so we can use this to allow
     // inter-stage synchronization.
     if (requiresBarrier)
-      this->spillRenderPass(true);
+      bl2vrSpillWhy = "commitGraphicsBarriers"; this->spillRenderPass(true);
   }
 
 
