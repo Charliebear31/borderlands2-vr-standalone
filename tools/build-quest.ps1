@@ -39,7 +39,7 @@ $man = "$dir\AndroidManifest.xml"
 [IO.File]::WriteAllText($man, @'
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.bl2vrport.borderlands2vr" android:versionCode="1" android:versionName="0.1">
+    package="com.bl2vrport.borderlands2vr" android:versionCode="2" android:versionName="0.2">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="32" />
   <uses-feature android:glEsVersion="0x00030002" android:required="true" />
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
