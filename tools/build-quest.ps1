@@ -204,10 +204,13 @@ foreach ($so in 'E:\bl2vr\dxvk-a64\src\d3d11\libdxvk_d3d11.so', 'E:\bl2vr\dxvk-a
   Copy-Item $so "$dir\lib\arm64-v8a\" -Force
 }
 Copy-Item -LiteralPath "$oxr\jni\arm64-v8a\libopenxr_loader.so" -Destination "$dir\lib\arm64-v8a\libopenxr_loader.so" -Force
+# launcher music on the headset (tools\build-wemdec.ps1: vgmstream + libvorbis, launcher\jni\wemdec.c)
+if (-not (Test-Path 'E:\bl2vr\wemdec\libwemdec.so')) { Pop-Location; throw 'missing libwemdec.so: run tools\build-wemdec.ps1' }
+Copy-Item -LiteralPath 'E:\bl2vr\wemdec\libwemdec.so' -Destination "$dir\lib\arm64-v8a\libwemdec.so" -Force
 $dexNames = @()
 foreach ($dx in Get-ChildItem $dex -Filter 'classes*.dex') { Copy-Item $dx.FullName "$dir\$($dx.Name)" -Force; $dexNames += $dx.Name }
 $zstdSo = @(Get-ChildItem "$dir\lib\arm64-v8a" -Filter 'libzstd-jni*.so' | ForEach-Object { "lib/arm64-v8a/$($_.Name)" })
-& "$root\buildtools\jdk\bin\jar.exe" uf $unsigned @dexNames lib/arm64-v8a/libbl2vr.so lib/arm64-v8a/libdxvk_d3d11.so lib/arm64-v8a/libdxvk_dxgi.so lib/arm64-v8a/libopenxr_loader.so @zstdSo -C $resDir . 2>$null
+& "$root\buildtools\jdk\bin\jar.exe" uf $unsigned @dexNames lib/arm64-v8a/libbl2vr.so lib/arm64-v8a/libdxvk_d3d11.so lib/arm64-v8a/libdxvk_dxgi.so lib/arm64-v8a/libopenxr_loader.so lib/arm64-v8a/libwemdec.so @zstdSo -C $resDir . 2>$null
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'adding the native libraries failed' }
 Pop-Location
 & "$bt\zipalign.exe" -f -p 4 $unsigned $aligned

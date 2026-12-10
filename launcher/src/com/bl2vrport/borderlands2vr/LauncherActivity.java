@@ -105,6 +105,7 @@ public class LauncherActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         SteamDownload.get().setListener(this::steamChanged);
         makeGameFolder(); setArt(); if (page != null) show(tab); startMusic();
     }
@@ -217,17 +218,35 @@ public class LauncherActivity extends Activity {
         try (FileOutputStream o = new FileOutputStream(note)) { o.write(t.getBytes(StandardCharsets.UTF_8)); }
         catch (Exception e) { }
     }
-    @Override protected void onPause() { stopMusic(); super.onPause(); }
+    boolean resumed;
+    @Override protected void onPause() { resumed = false; stopMusic(); super.onPause(); }
 
     // ---------- music: the game's menu music, when the game is found ----------
-    // GAME_DIR/launcher-music.ogg is made on the PC from the player's own game files
-    // (tools\make-launcher-music.ps1: Wwise stream -> Ogg), so it is there only with the game.
+    // GAME_DIR/launcher-music.ogg is made from the player's own game files: on the PC
+    // (tools\make-launcher-music.ps1) or, when it is missing, here (MusicMaker, once, in the
+    // background), so it is there only with the game.
     android.media.MediaPlayer music;
+    boolean musicMaking;
+    static boolean musicFailed;   // one try per launcher run
     void startMusic() {
-        if (music != null) return;
+        if (music != null || musicMaking) return;
         boolean access = Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
         File f = new File(GAME_DIR + "/launcher-music.ogg");
-        if (!access || !new File(GAME_DIR + "/Binaries/Win64/Borderlands2VR.exe").isFile() || !f.isFile()) return;
+        if (!access || !new File(GAME_DIR + "/Binaries/Win64/Borderlands2VR.exe").isFile()) return;
+        if (!f.isFile()) {
+            if (musicFailed || !new File(GAME_DIR + "/WillowGame/CookedPCConsole/Audio_Streaming.pck").isFile()) return;
+            musicMaking = true;
+            final String tmp = getCacheDir().getPath();
+            new Thread(() -> {
+                int r = MusicMaker.makeMenuTheme(GAME_DIR, tmp);
+                runOnUiThread(() -> {
+                    musicMaking = false;
+                    if (r != 0) musicFailed = true;
+                    else if (resumed && !isFinishing()) startMusic();
+                });
+            }, "music-maker").start();
+            return;
+        }
         try {
             music = new android.media.MediaPlayer();
             music.setDataSource(f.getPath());

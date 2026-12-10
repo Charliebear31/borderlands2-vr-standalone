@@ -535,3 +535,16 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
 - 72 fps is out of reach (game thread ~3.5x, GPU ~2.5x too slow); a steady 36 is the target.
 - Launcher music for Steam-downloaded installs needs Wwise Vorbis decoding on the headset
   (vgmstream or ww2ogg + libvorbis sources: a download, not done yet).
+## 2026-12-09 late: launcher music made on the headset
+- Steam-downloaded installs had no launcher-music.ogg (only the PC script made it). Now the launcher
+  makes it once when the game is found and the file is missing: MusicMaker.java ->
+  libwemdec.so (launcher\jni\wemdec.c; tools\build-wemdec.ps1 builds it into E:\bl2vr\wemdec,
+  build-quest.ps1 packs it). Sources (user OK to download): vgmstream master, libogg 1.3.5,
+  libvorbis 1.3.7 in E:\bl2vr\src\music-*.
+- Same steps as the PC: RIFF stream at 0x519399c in Audio_Streaming.pck -> vgmstream (no loops)
+  -> gain to -16 dB RMS (the menu theme's RMS is 1.2 dB under its LUFS) + soft limiter to
+  -1.5 dBFS -> libvorbis q0.5. Checked on the Quest 2: 3:36, -14.9 LUFS, peak -1.1 dBFS
+  (PC file: -15.0 LUFS, -1.1 dBFS); about 10 s of CPU in a background thread. A failure leaves
+  the launcher quiet (one try per launcher run).
+- Crosshair: SetHUDOffset exists (two values, XOffset and YOffset); "SetHUDOffset -100 0" gave
+  "Bad or missing property 'YOffset'". Parked by the user before the next format was tried.
