@@ -323,9 +323,12 @@ public class LauncherActivity extends Activity {
         if (sd.state == SteamDownload.State.DOWNLOADING || sd.state == SteamDownload.State.DONE) {
             steamBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             steamBar.setMax(1000);
+            steamBar.setProgressTintList(android.content.res.ColorStateList.valueOf(CYAN));
+            steamBar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(CYAN));
+            steamBar.setIndeterminate(sd.state == SteamDownload.State.DOWNLOADING && sd.percent <= 0);
             steamBar.setProgress((int) (sd.percent * 1000));
             page.addView(steamBar, lp(-1, 18, 4));
-            steamDetail = note(sd.state == SteamDownload.State.DONE ? "100%" : sd.detail);
+            steamDetail = note(sd.state == SteamDownload.State.DONE ? "100%" : sd.detailText());
             steamDetail.setTextColor(CYAN);
             steamDetail.setTypeface(Typeface.DEFAULT_BOLD);
             page.addView(steamDetail);
@@ -403,8 +406,11 @@ public class LauncherActivity extends Activity {
                 return;
             }
             if (steamStatus != null) steamStatus.setText(sd.status);
-            if (steamBar != null) steamBar.setProgress((int) (sd.percent * 1000));
-            if (steamDetail != null) steamDetail.setText(sd.detail);
+            if (steamBar != null) {
+                steamBar.setIndeterminate(sd.percent <= 0);
+                steamBar.setProgress((int) (sd.percent * 1000));
+            }
+            if (steamDetail != null) steamDetail.setText(sd.detailText());
         });
     }
 

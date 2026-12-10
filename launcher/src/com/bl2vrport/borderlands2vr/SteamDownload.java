@@ -140,7 +140,9 @@ public final class SteamDownload implements IDownloadListener {
         app = c.getApplicationContext();
         loginFile = new File(app.getFilesDir(), "steam-login.txt");
         installDir = gameDir;
-        qr = null; percent = 0; depots.clear(); depotBytes.clear(); detail = ""; speed = 0; speedT = 0;
+        qr = null; percent = 0; depots.clear(); depotBytes.clear(); depotRaw.clear(); detail = ""; manifests = 0; checked = 0;
+        checkedBytes = 0; onDiskBytes = 0; checkT = 0; checkSpeed = 0;
+        new Thread(() -> onDiskBytes = folderBytes(new File(gameDir)), "steam-size").start(); speed = 0; speedT = 0;
         DownloadService.start(app);      // keeps going with the headset off (foreground service)
         PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bl2vr:steam-download");
@@ -291,6 +293,27 @@ public final class SteamDownload implements IDownloadListener {
         }
         new File(installDir).mkdirs();
         set(State.DOWNLOADING, "Starting the download...");
+        // diagnostics: where the download's threads are, every 20 s, in logcat (tag bl2vr-steam)
+        Thread watch = new Thread(() -> {
+            try {
+                while (running && state == State.DOWNLOADING) {
+                    Thread.sleep(20000);
+                    for (java.util.Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
+                        StackTraceElement[] st = e.getValue();
+                        StringBuilder b = new StringBuilder();
+                        boolean ours = false;
+                        for (int i = 0; i < Math.min(st.length, 14); i++) {
+                            String s = st[i].toString();
+                            if (s.contains("javasteam") || s.contains("okio") || s.contains("okhttp")) ours = true;
+                            b.append("\n    at ").append(s);
+                        }
+                        if (ours) android.util.Log.i("bl2vr-steam", "thread " + e.getKey().getName() + " " + e.getKey().getState() + b);
+                    }
+                }
+            } catch (InterruptedException ignored) { }
+        }, "steam-watch");
+        watch.setDaemon(true);
+        watch.start();
         try (DepotDownloader d = new DepotDownloader(client, licenses, false, false, 16, 8, 4, false)) {
             downloader = d;
             d.addListener(this);
@@ -319,7 +342,58 @@ public final class SteamDownload implements IDownloadListener {
     @Override public void onDownloadFailed(DownloadItem item, Throwable error) {
         set(State.FAILED, "Download failed: " + (error.getMessage() != null ? error.getMessage() : error.toString()));
     }
-    @Override public void onStatusUpdate(String message) { if (state == State.DOWNLOADING) { status = message; changed(); } }
+    /** Steam's steps before any bytes move: file lists, then checking the files already on the headset */
+    @Override public void onStatusUpdate(String message) {
+        if (state != State.DOWNLOADING) return;
+        String m = message;
+        if (m.startsWith("Downloading manifest for depot")) { manifests++; m = "Getting Steam's file list (part " + manifests + ")..."; }
+        else if (m.startsWith("Validating: ")) {
+            checked++;
+            String f = m.substring(12).replace('\\', '/');
+            checkedBytes += new File(installDir, f).length();
+            m = "Checking the files already on the headset against Steam\n" + f;
+            checkProgress();
+        }
+        else if (m.startsWith("Allocating file: ")) { m = "Preparing files...\n" + m.substring(17); }
+        status = m;
+        long now = System.currentTimeMillis();
+        if (now - lastStatusLog > 5000) { lastStatusLog = now; android.util.Log.i("bl2vr-steam", "status: " + m.replace('\n', ' ')); }
+        if (app != null && now - lastNote > 1000) { lastNote = now; DownloadService.update(app, m.split("\n")[0], percent); }
+        changed();
+    }
+    int manifests, checked;
+    long lastStatusLog;
+    volatile long onDiskBytes, checkedBytes;   // game files already on the headset, and how much of them Steam has checked
+    long checkT, checkB; double checkSpeed;
+
+    /** percent and speed while checking existing files (Steam reports nothing for files that turn out fine) */
+    void checkProgress() {
+        if (onDiskBytes <= 0) return;
+        if (!depotBytes.isEmpty()) { update(null); return; }        // downloading too: update() shows both
+        percent = Math.min(0.999f, checkedBytes / (float) onDiskBytes);
+        long now = System.currentTimeMillis();
+        if (checkT == 0) { checkT = now; checkB = checkedBytes; }
+        else if (now - checkT >= 1000) {
+            double s = (checkedBytes - checkB) * 1000.0 / (now - checkT);
+            checkSpeed = checkSpeed == 0 ? s : checkSpeed * 0.7 + s * 0.3;
+            checkT = now; checkB = checkedBytes;
+        }
+        detail = String.format(java.util.Locale.ROOT, "%.1f%% checked   %.1f MB/s   %.2f of %.2f GB", percent * 100,
+                checkSpeed / 1e6, checkedBytes / 1e9, onDiskBytes / 1e9);
+    }
+    static long folderBytes(File d) {
+        long n = 0;
+        File[] l = d.listFiles();
+        if (l != null) for (File f : l) {
+            if (f.getName().equals(".DepotDownloader")) continue;
+            n += f.isDirectory() ? folderBytes(f) : f.length();
+        }
+        return n;
+    }
+    /** line next to the bar; before the first byte arrives it says what Steam is doing instead */
+    public String detailText() {
+        return detail.isEmpty() ? "Getting ready... the percentage and speed show here once data starts coming in" : detail;
+    }
     @Override public void onFileCompleted(int depotId, String fileName, float depotPercent) {
         depots.put(depotId, depotPercent);
         update(fileName);
@@ -327,6 +401,7 @@ public final class SteamDownload implements IDownloadListener {
     @Override public void onChunkCompleted(int depotId, float depotPercent, long compressed, long uncompressed) {
         depots.put(depotId, depotPercent);
         depotBytes.put(depotId, compressed);          // running total for this depot
+        depotRaw.put(depotId, uncompressed);
         update(null);
     }
     @Override public void onDepotCompleted(int depotId, long compressed, long uncompressed) {
@@ -336,16 +411,20 @@ public final class SteamDownload implements IDownloadListener {
 
     static final int GAME_DEPOT = 991261;            // the game itself; 228983/228990 are small Windows redistributables
     final java.util.Map<Integer, Long> depotBytes = new java.util.concurrent.ConcurrentHashMap<>();
+    final java.util.Map<Integer, Long> depotRaw = new java.util.concurrent.ConcurrentHashMap<>();
+    static final long GAME_BYTES = 11_623_510_364L;   // whole install (game + DLC), measured on Steam for Windows
     public volatile String detail = "";               // next to the bar: percent, speed, amount downloaded
     long lastUi, lastNote, speedT;
     long speedBytes;
     double speed;                                     // bytes per second, smoothed
 
     void update(String file) {
-        Float main = depots.get(GAME_DEPOT);
-        if (main != null) percent = main;
-        else { float sum = 0; for (float v : depots.values()) sum += v; percent = depots.isEmpty() ? 0 : sum / depots.size(); }
+        // Steam's parts (depots) differ hugely in size, so per-part percents mislead. Repair: share of the files
+        // on the headset checked so far. New download: bytes written against the size of the whole game.
         long got = 0; for (long v : depotBytes.values()) got += v;
+        long raw = 0; for (long v : depotRaw.values()) raw += v;
+        percent = onDiskBytes > GAME_BYTES / 2 ? Math.min(0.999f, checkedBytes / (float) onDiskBytes)
+                                               : Math.min(0.999f, raw / (float) GAME_BYTES);
         long now = System.currentTimeMillis();
         if (speedT == 0) { speedT = now; speedBytes = got; }
         else if (now - speedT >= 1000) {
@@ -356,7 +435,8 @@ public final class SteamDownload implements IDownloadListener {
         if (now - lastUi < 250 && file == null) return;
         if (now / 10000 != lastUi / 10000) android.util.Log.i("bl2vr-steam", String.format(java.util.Locale.ROOT, "progress %.1f%% %.1f MB/s %.2f GB depots %s", percent * 100, speed / 1e6, got / 1e9, depots));
         lastUi = now;
-        detail = String.format(java.util.Locale.ROOT, "%.1f%%   %s   %.2f GB downloaded", percent * 100,
+        detail = String.format(java.util.Locale.ROOT, "%.1f%%%s   %s   %.2f GB downloaded", percent * 100,
+                onDiskBytes > GAME_BYTES / 2 ? " checked" : "",
                 speed >= 1e6 ? String.format(java.util.Locale.ROOT, "%.1f MB/s", speed / 1e6) : String.format(java.util.Locale.ROOT, "%.0f KB/s", speed / 1e3), got / 1e9);
         status = got == 0 ? "Checking the game files against Steam..." + (file != null ? "\n" + shortName(file) : "")
                           : "Downloading from Steam" + (file != null ? "\n" + shortName(file) : "");

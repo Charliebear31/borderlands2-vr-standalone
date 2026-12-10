@@ -123,7 +123,30 @@ $aarDir = "$dir\aar"
 if ($aarDir.StartsWith('E:\bl2vr\build-a64\') -and (Test-Path -LiteralPath $aarDir)) { Remove-Item -LiteralPath $aarDir -Recurse -Force }
 New-Item -ItemType Directory -Force $aarDir | Out-Null
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$libJars = @(Get-ChildItem $mvn -Filter *.jar | Where-Object { $_.Name -notmatch '^okhttp-jvm-' } | ForEach-Object FullName)
+$libJars = @(Get-ChildItem $mvn -Filter *.jar | Where-Object { $_.Name -notmatch '^okhttp-jvm-|^javasteam-1\.8\.0\.jar$' } | ForEach-Object FullName)
+# JavaSteam saves/loads Steam's file lists unbuffered (minutes on /sdcard): point those two calls at
+# launcher ManifestIO.java instead (tools\PatchCall.java). The jar in E:\bl2vr\maven is left as it is.
+$jsJar = "$aarDir\javasteam-1.8.0-buffered.jar"
+Copy-Item -LiteralPath "$mvn\javasteam-1.8.0.jar" -Destination $jsJar -Force
+$jsCls = "$aarDir\jspatch"
+New-Item -ItemType Directory -Force "$jsCls\in\dragonbra\javasteam\types" | Out-Null
+$jz = [IO.Compression.ZipFile]::OpenRead($jsJar)
+foreach ($n in 'DepotManifest.class', 'DepotManifest$Companion.class') {
+  [IO.Compression.ZipFileExtensions]::ExtractToFile($jz.GetEntry("in/dragonbra/javasteam/types/$n"), "$jsCls\$n.orig", $true)
+}
+$jz.Dispose()
+$dm = 'in/dragonbra/javasteam/types/DepotManifest'
+& "$jdk\java.exe" "$PSScriptRoot\PatchCall.java" "$jsCls\DepotManifest.class.orig" "$jsCls\in\dragonbra\javasteam\types\DepotManifest.class" `
+    saveToFile $dm serialize '(Ljava/io/OutputStream;)V' `
+    com/bl2vrport/borderlands2vr/ManifestIO serialize "(L$dm;Ljava/io/OutputStream;)V"
+if ($LASTEXITCODE -ne 0) { throw 'PatchCall failed (saveToFile)' }
+& "$jdk\java.exe" "$PSScriptRoot\PatchCall.java" "$jsCls\DepotManifest`$Companion.class.orig" "$jsCls\in\dragonbra\javasteam\types\DepotManifest`$Companion.class" `
+    loadFromFile "$dm`$Companion" deserialize "(Ljava/io/InputStream;)L$dm;" `
+    com/bl2vrport/borderlands2vr/ManifestIO deserialize "(L$dm`$Companion;Ljava/io/InputStream;)L$dm;"
+if ($LASTEXITCODE -ne 0) { throw 'PatchCall failed (loadFromFile)' }
+& "$jdk\jar.exe" uf $jsJar -C $jsCls in
+if ($LASTEXITCODE -ne 0) { throw 'jar update failed (javasteam)' }
+$libJars += $jsJar
 foreach ($aar in Get-ChildItem $mvn -Filter *.aar) {
   $z = [IO.Compression.ZipFile]::OpenRead($aar.FullName)
   foreach ($e in $z.Entries) {
