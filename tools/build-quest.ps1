@@ -45,6 +45,11 @@ $man = "$dir\AndroidManifest.xml"
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
   <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
   <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+  <!-- launcher "Download from Steam" (SteamDownload.java) -->
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
   <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
   <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" android:version="1" />
@@ -106,12 +111,51 @@ $cls = "$dir\launcher-classes"; $dex = "$dir\launcher-dex"
 foreach ($d in $cls, $dex) { if ($d.StartsWith('E:\bl2vr\build-a64\') -and (Test-Path -LiteralPath $d)) { Remove-Item -LiteralPath $d -Recurse -Force } }
 New-Item -ItemType Directory -Force $cls, $dex | Out-Null
 $java = @(Get-ChildItem "$root\bl2vr\launcher\src" -Recurse -Filter *.java | ForEach-Object FullName)
-& "$jdk\javac.exe" -encoding UTF-8 --release 11 -nowarn -classpath "$sdk\platforms\android-34\android.jar" -d $cls @java
+# "Download from Steam" libraries (tools\fetch-steam-libs.ps1 -> E:\bl2vr\maven): JavaSteam and what it
+# needs. okhttp: the Android build (okhttp-android, same classes) instead of okhttp-jvm. AARs: their
+# classes.jar; zstd-jni's arm64 native library goes into lib/arm64-v8a.
+$mvn = 'E:\bl2vr\maven'
+if (-not (Test-Path "$mvn\javasteam-1.8.0.jar")) { throw "missing ${mvn}: run tools\fetch-steam-libs.ps1" }
+$aarDir = "$dir\aar"
+if ($aarDir.StartsWith('E:\bl2vr\build-a64\') -and (Test-Path -LiteralPath $aarDir)) { Remove-Item -LiteralPath $aarDir -Recurse -Force }
+New-Item -ItemType Directory -Force $aarDir | Out-Null
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$libJars = @(Get-ChildItem $mvn -Filter *.jar | Where-Object { $_.Name -notmatch '^okhttp-jvm-' } | ForEach-Object FullName)
+foreach ($aar in Get-ChildItem $mvn -Filter *.aar) {
+  $z = [IO.Compression.ZipFile]::OpenRead($aar.FullName)
+  foreach ($e in $z.Entries) {
+    if ($e.FullName -eq 'classes.jar') {
+      $j = "$aarDir\$($aar.BaseName).jar"; [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $j, $true); $libJars += $j
+    } elseif ($e.FullName -like 'jni/arm64-v8a/*.so') {
+      [IO.Compression.ZipFileExtensions]::ExtractToFile($e, "$dir\lib\arm64-v8a\$($e.Name)", $true)
+    }
+  }
+  $z.Dispose()
+}
+# the libraries' resource files (META-INF/services etc.) go to the APK's root, as Gradle would put them
+$resDir = "$aarDir\javares"
+New-Item -ItemType Directory -Force $resDir | Out-Null
+foreach ($j in $libJars) {
+  $z = [IO.Compression.ZipFile]::OpenRead($j)
+  foreach ($e in $z.Entries) {
+    $n = $e.FullName
+    if ($n.EndsWith('/') -or $n.EndsWith('.class') -or $n -match '^META-INF/(MANIFEST\.MF|.*\.(SF|RSA|DSA|EC)|versions/|maven/|proguard/|com\.android\.tools/|LICENSE|NOTICE)' -or $n -match 'module-info') { continue }
+    $t = Join-Path $resDir ($n -replace '/', '\')
+    New-Item -ItemType Directory -Force (Split-Path $t) | Out-Null
+    if ($n -like 'META-INF/services/*' -and (Test-Path -LiteralPath $t)) {      # merge service lists
+      [IO.File]::AppendAllText($t, "`n" + (New-Object IO.StreamReader($e.Open())).ReadToEnd())
+    } else { [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $t, $true) }
+  }
+  $z.Dispose()
+}
+& "$jdk\javac.exe" -encoding UTF-8 --release 11 -nowarn -XDsuppressNotes -classpath ("$sdk\platforms\android-34\android.jar;" + ($libJars -join ';')) -d $cls @java
 if ($LASTEXITCODE -ne 0) { throw 'javac failed' }
 $classes = @(Get-ChildItem $cls -Recurse -Filter *.class | ForEach-Object FullName)
 $env:JAVA_HOME = "$root\buildtools\jdk"
-& "$bt\d8.bat" --release --min-api 29 --lib "$sdk\platforms\android-34\android.jar" --output $dex @classes
-if ($LASTEXITCODE -ne 0) { throw 'd8 failed' }
+# several dex files (the libraries are far over 64K methods): classes.dex, classes2.dex, ...
+& "$bt\d8.bat" --release --min-api 29 --lib "$sdk\platforms\android-34\android.jar" --output $dex @classes @libJars 2>&1 |
+  Where-Object { "$_" -notmatch '^Warning|Missing class|is defined multiple|Type .* was not found|^\s*$' } | ForEach-Object { Write-Host "d8: $_" }
+if (-not (Test-Path "$dex\classes.dex")) { throw 'd8 failed' }
 $assets = "$root\bl2vr\launcher\assets"
 # Quest loading logo: the system shows assets/vr_splash.png while the game starts (com.oculus.ossplash)
 $t2 = [IO.File]::ReadAllText($man)
@@ -134,8 +178,10 @@ foreach ($so in 'E:\bl2vr\dxvk-a64\src\d3d11\libdxvk_d3d11.so', 'E:\bl2vr\dxvk-a
   Copy-Item $so "$dir\lib\arm64-v8a\" -Force
 }
 Copy-Item -LiteralPath "$oxr\jni\arm64-v8a\libopenxr_loader.so" -Destination "$dir\lib\arm64-v8a\libopenxr_loader.so" -Force
-Copy-Item "$dex\classes.dex" "$dir\classes.dex" -Force
-& "$root\buildtools\jdk\bin\jar.exe" uf $unsigned classes.dex lib/arm64-v8a/libbl2vr.so lib/arm64-v8a/libdxvk_d3d11.so lib/arm64-v8a/libdxvk_dxgi.so lib/arm64-v8a/libopenxr_loader.so 2>$null
+$dexNames = @()
+foreach ($dx in Get-ChildItem $dex -Filter 'classes*.dex') { Copy-Item $dx.FullName "$dir\$($dx.Name)" -Force; $dexNames += $dx.Name }
+$zstdSo = @(Get-ChildItem "$dir\lib\arm64-v8a" -Filter 'libzstd-jni*.so' | ForEach-Object { "lib/arm64-v8a/$($_.Name)" })
+& "$root\buildtools\jdk\bin\jar.exe" uf $unsigned @dexNames lib/arm64-v8a/libbl2vr.so lib/arm64-v8a/libdxvk_d3d11.so lib/arm64-v8a/libdxvk_dxgi.so lib/arm64-v8a/libopenxr_loader.so @zstdSo -C $resDir . 2>$null
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'adding the native libraries failed' }
 Pop-Location
 & "$bt\zipalign.exe" -f -p 4 $unsigned $aligned

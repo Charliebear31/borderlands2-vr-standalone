@@ -103,7 +103,12 @@ public class LauncherActivity extends Activity {
         show(0);
     }
 
-    @Override protected void onResume() { super.onResume(); makeGameFolder(); setArt(); if (page != null) show(tab); startMusic(); }
+    @Override protected void onResume() {
+        super.onResume();
+        SteamDownload.get().setListener(this::steamChanged);
+        makeGameFolder(); setArt(); if (page != null) show(tab); startMusic();
+    }
+    @Override protected void onDestroy() { SteamDownload.get().setListener(null); super.onDestroy(); }
 
     // ---------- background ----------
     static final String SPLASH = GAME_DIR + "/WillowGame/Splash/PC/Splash.bmp";
@@ -114,7 +119,8 @@ public class LauncherActivity extends Activity {
     static boolean gameFound() {
         boolean access = Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
         return access && new File(GAME_DIR + "/Binaries/Win64/Borderlands2VR.exe").isFile()
-                      && new File(GAME_DIR + "/WillowGame/CookedPCConsole").isDirectory();
+                      && new File(GAME_DIR + "/WillowGame/CookedPCConsole").isDirectory()
+                      && !SteamDownload.get().busy();
     }
 
     /* checked on every resume: the player may have just copied the game over */
@@ -253,7 +259,7 @@ public class LauncherActivity extends Activity {
         boolean access = Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
         File exe = new File(GAME_DIR + "/Binaries/Win64/Borderlands2VR.exe");
         File cooked = new File(GAME_DIR + "/WillowGame/CookedPCConsole");
-        boolean found = access && exe.isFile() && cooked.isDirectory();
+        boolean found = access && exe.isFile() && cooked.isDirectory() && !SteamDownload.get().busy();   // not half-downloaded
 
         page.addView(heading("Game files"));
         page.addView(check(access, access ? "File access allowed" : "File access not allowed yet"));
@@ -268,7 +274,9 @@ public class LauncherActivity extends Activity {
         page.addView(check(found, found ? "Borderlands 2 VR found" : "Borderlands 2 VR not found"));
         page.addView(note(found ? "In " + GAME_DIR
                 : "Copy your own Borderlands 2 VR folder from your PC (Steam: steamapps\\common\\Borderlands 2 VR) to "
-                  + GAME_DIR + " on the headset, so that " + GAME_DIR + "/Binaries/Win64/Borderlands2VR.exe exists."));
+                  + GAME_DIR + " on the headset, so that " + GAME_DIR + "/Binaries/Win64/Borderlands2VR.exe exists."
+                  + " Or download it from your Steam account below."));
+        if (access) steamSection(found);
         page.addView(heading("Headset"));
         page.addView(note(headsetName() + "  -  render scale " + s.get("BL2VR_RES_SCALE") + ", " + s.get("BL2VR_REFRESH") + " Hz"));
 
@@ -277,6 +285,121 @@ public class LauncherActivity extends Activity {
         go.setEnabled(found);
         go.setOnClickListener(v -> launch());
         page.addView(go, lp(-1, 84, 20));
+    }
+
+    // ---------- download from Steam (SteamDownload.java) ----------
+    SteamDownload.State shownState;
+    TextView steamStatus;
+    android.widget.ProgressBar steamBar;
+
+    /* found: the game is already here; the same download then checks every file against Steam and
+     * fetches only missing or damaged parts ("Check and repair") */
+    void steamSection(boolean found) {
+        SteamDownload sd = SteamDownload.get();
+        shownState = sd.state;
+        page.addView(heading(found ? "Steam" : "Download from Steam"));
+        if (found && sd.state == SteamDownload.State.IDLE) {
+            page.addView(note("Checks every game file against your Steam copy and downloads only what is missing or damaged. Reading all 10.8 GB takes a while."));
+        } else if (sd.state == SteamDownload.State.IDLE) {
+            page.addView(note("Download Borderlands 2 VR straight to the headset from your own Steam account, which must own the game. "
+                    + "About 10.8 GB over Wi-Fi; keep the headset on and charging until it finishes."));
+            long free = SteamDownload.freeBytes("/sdcard");
+            if (free >= 0) page.addView(note(String.format(java.util.Locale.ROOT, "Free space on the headset: %.1f GB (needs about 11 GB).", free / 1e9)));
+        }
+        if (sd.qr != null && sd.state == SteamDownload.State.SHOW_QR) {
+            ImageView q = new ImageView(this);
+            q.setImageBitmap(sd.qr);
+            q.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(240), dp(240));
+            p.gravity = Gravity.CENTER_HORIZONTAL;
+            p.setMargins(0, dp(8), 0, dp(4));
+            page.addView(q, p);
+        }
+        if (sd.state != SteamDownload.State.IDLE) {
+            steamStatus = note(sd.status);
+            steamStatus.setTextColor(sd.state == SteamDownload.State.FAILED ? 0xFFFF8A7A : TEXT);
+            page.addView(steamStatus);
+        }
+        if (sd.state == SteamDownload.State.DOWNLOADING || sd.state == SteamDownload.State.DONE) {
+            steamBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            steamBar.setMax(1000);
+            steamBar.setProgress((int) (sd.percent * 1000));
+            page.addView(steamBar, lp(-1, 18, 4));
+        }
+        if (sd.state == SteamDownload.State.NEED_CODE) {
+            android.widget.EditText code = field("Code", false);
+            code.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            page.addView(code, lp(-1, 52, 6));
+            Button send = bigButton("Send code", CYAN, Color.BLACK);
+            send.setOnClickListener(v -> { if (code.getText().length() > 0) sd.submitCode(code.getText().toString()); });
+            page.addView(send, lp(-1, 48, 8));
+        }
+        if (sd.busy()) {
+            Button stop = bigButton("Stop", 0xFF3A4048, TEXT);
+            stop.setOnClickListener(v -> { sd.cancel(); show(0); });
+            page.addView(stop, lp(-1, 48, 10));
+            return;
+        }
+        boolean again = sd.state == SteamDownload.State.FAILED;
+        if (SteamDownload.signedIn(this)) {
+            String what = found ? "Check and repair from Steam" : "Download from Steam";
+            Button go = bigButton(again ? "Try again" : what, found && !again ? 0xFF3A4048 : CYAN, found && !again ? TEXT : Color.BLACK);
+            go.setOnClickListener(v -> { sd.startQr(this, GAME_DIR); show(0); });
+            page.addView(go, lp(-1, 52, 10));
+            Button out = bigButton("Sign out of Steam", 0xFF3A4048, TEXT);
+            out.setOnClickListener(v -> { SteamDownload.signOut(this); show(0); });
+            page.addView(out, lp(-1, 44, 8));
+            return;
+        }
+        // not signed in: Steam name + password (then phone approval / code), or a QR code
+        page.addView(note("Sign in with your Steam account name and password. Steam then asks you to approve on your phone "
+                + "or for a Steam Guard code. The password goes only to Steam and is never saved; only Steam's sign-in token is kept on this headset."));
+        android.widget.EditText name = field("Steam account name", false);
+        android.widget.EditText pass = field("Password", true);
+        page.addView(name, lp(-1, 52, 6));
+        page.addView(pass, lp(-1, 52, 6));
+        Button go = bigButton(found ? "Sign in and check files" : "Sign in and download", CYAN, Color.BLACK);
+        go.setOnClickListener(v -> {
+            String n = name.getText().toString().trim(), p = pass.getText().toString();
+            if (n.isEmpty() || p.isEmpty()) return;
+            pass.setText("");
+            sd.startWithPassword(this, GAME_DIR, n, p);
+            show(0);
+        });
+        page.addView(go, lp(-1, 52, 10));
+        Button qrb = bigButton("Sign in with a QR code instead", 0xFF3A4048, TEXT);
+        qrb.setOnClickListener(v -> { sd.startQr(this, GAME_DIR); show(0); });
+        page.addView(qrb, lp(-1, 44, 8));
+    }
+
+    android.widget.EditText field(String hint, boolean password) {
+        android.widget.EditText e = new android.widget.EditText(this);
+        e.setHint(hint);
+        e.setSingleLine(true);
+        e.setTextColor(TEXT);
+        e.setHintTextColor(DIM);
+        e.setTextSize(17);
+        e.setPadding(dp(12), 0, dp(12), 0);
+        e.setBackground(round(0x30FFFFFF, 8));
+        e.setInputType(password ? android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                                : android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        e.setImportantForAutofill(password ? View.IMPORTANT_FOR_AUTOFILL_NO : View.IMPORTANT_FOR_AUTOFILL_AUTO);
+        return e;
+    }
+
+    /* called from the download thread: rebuild the page when the state changes, else update in place */
+    void steamChanged() {
+        runOnUiThread(() -> {
+            if (isFinishing() || tab != 0) return;
+            SteamDownload sd = SteamDownload.get();
+            if (sd.state != shownState) {
+                if (sd.state == SteamDownload.State.DONE) setArt();
+                show(0);
+                return;
+            }
+            if (steamStatus != null) steamStatus.setText(sd.status);
+            if (steamBar != null) steamBar.setProgress((int) (sd.percent * 1000));
+        });
     }
 
     void vrPage() {

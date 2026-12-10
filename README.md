@@ -40,13 +40,18 @@ Expect about 18-20 fps in busy areas on a Quest 2. It's still a work in progress
 
 1. Install the APK from the [Releases](../../releases) page (or SideQuest).
 2. Open the app once and allow file access. That creates `/sdcard/Borderlands2VR/` on the headset.
-3. Copy these folders from `steamapps\common\Borderlands 2 VR` into `/sdcard/Borderlands2VR/`. You need about 10.8 GB free on the headset.
+3. **Either** download the game from Steam inside the launcher (Play page, "Download from Steam"):
+   - Sign in with your Steam account name and password and approve on your phone, or use a QR code.
+   - The password goes only to Steam's encrypted login and is never saved; only Steam's sign-in token stays on the headset.
+   - Your account must own Borderlands 2 VR. The download is about 10.8 GB over Wi-Fi.
+   - If it's interrupted, start it again to pick up where it left off. "Check and repair from Steam" fixes missing or damaged files later.
+4. **Or** copy these folders from `steamapps\common\Borderlands 2 VR` into `/sdcard/Borderlands2VR/`. You need about 10.8 GB free on the headset.
    - `Binaries`
    - `Engine`
    - `Gearbox`
    - `WillowGame`
    - `DLC`
-4. Open the app again. The launcher says the game was found; press Launch Game.
+5. Open the app again. The launcher says the game was found; press Launch Game.
 
 ## Building
 
