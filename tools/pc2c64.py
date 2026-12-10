@@ -347,8 +347,12 @@ class Gen:
         self.pmap, self.slots, self.top = {}, [], 'c->top'
         if not PROMOTE: return
         # 0x10ac: the x87 last-instruction pointer Ghidra writes at every x87 instruction
-        # x64: RAX..R15 at 0x00..0x78 (8 bytes each); MSVC x64 code has no x87, so no ST slots
-        regions = [(o, 8, 'g') for o in range(0, 0x80, 8)] + [(o, 1, 'f') for o in range(FLAG_LO, FLAG_HI + 1)]
+        # x64 in Ghidra's register space: RAX..RDI at 0x00..0x38, R8..R15 at 0x80..0xb8 (8 bytes
+        # each; 0x40..0x7f is never used). Until 2026-12-09 this was range(0, 0x80), so R8..R15
+        # (MSVC's loop and callee-saved registers) were never C locals, always c->r memory.
+        # MSVC x64 code has no x87, so no ST slots.
+        regions = [(o, 8, 'g') for o in list(range(0, 0x40, 8)) + list(range(0x80, 0xc0, 8))] + \
+                  [(o, 1, 'f') for o in range(FLAG_LO, FLAG_HI + 1)]
         acc, bad, used_top = {}, set(), False
         for addr, ln, txt, ops in f.ins:
             for m, out, a in ops:
