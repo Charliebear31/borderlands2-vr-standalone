@@ -1065,7 +1065,17 @@ int xr_submit(int eye, uint64_t tex, const float bounds[4]) {
         }
         dev_unlock();
         static int first = 1;
-        if (first) { first = 0; host_log("xr: first frame on the headset (eye region %ux%u at %u,%u)", w[0], h[0], x0[0], y0[0]); }
+        if (first) {
+            first = 0;
+            /* both eyes, so a swapped or shared picture shows in the log (Quest 3 report 2026-12-10:
+             * "eyes rendered opposite" with the Quest 3 preset: render scale 1.0, no upscaler, 90 Hz) */
+            for (int e = 0; e < 2; e++)
+                host_log("xr: first frame, eye %d: texture %llx %ux%u, region from %u,%u, shown %ux%u%s, fov L%.1f R%.1f U%.1f D%.1f deg",
+                         e, (unsigned long long)sub_tex[e], sci[e].extent.width, sci[e].extent.height,
+                         x0[e], y0[e], w[e], h[e], ow[e] ? " (upscaled)" : " (plain copy)",
+                         (double)(pv[e].fov.angleLeft * 57.2958f), (double)(pv[e].fov.angleRight * 57.2958f),
+                         (double)(pv[e].fov.angleUp * 57.2958f), (double)(pv[e].fov.angleDown * 57.2958f));
+        }
     }
     if (ok && defer) {                                 /* the helper waits for the copy and ends the frame */
         memcpy(fin_pv, pv, sizeof fin_pv);

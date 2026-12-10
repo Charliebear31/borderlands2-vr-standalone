@@ -64,7 +64,7 @@ $man = "$dir\AndroidManifest.xml"
   <!-- allowNativeHeapPointerTagging off: Android puts a tag in the top byte of malloc pointers
        (b400...), which x86-64 game code does not expect (canonical addresses only) -->
   <application android:label="Borderlands 2 VR Standalone" android:icon="@mipmap/ic_launcher" android:hasCode="true" android:requestLegacyExternalStorage="true"
-      android:extractNativeLibs="true" android:allowNativeHeapPointerTagging="false">
+      android:extractNativeLibs="true" android:allowNativeHeapPointerTagging="false" android:largeHeap="true">
     <meta-data android:name="com.oculus.supportedDevices" android:value="quest2|questpro|quest3|quest3s" />
     <!--SPLASH-->
     <!-- the launcher (LauncherActivity.java): a flat window in Quest Home; its Launch Game button starts the game -->

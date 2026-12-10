@@ -18,11 +18,20 @@ public class DownloadService extends Service {
     static final String CHANNEL = "steam-download";
     static final int ID = 991260;
 
+    /* startService, not startForegroundService: after startForegroundService Android requires
+     * startForeground within seconds, and a stopService before that (a sign-in or connection that
+     * fails at once) makes the system close the whole app - "the window just disappears" (player
+     * report 2026-12-10). The launcher is in front when the download starts, so a plain start is
+     * allowed, and the service makes itself foreground in onStartCommand when it can. */
     static void start(Context c) {
-        try { c.startForegroundService(new Intent(c, DownloadService.class)); } catch (Exception e) { }
+        try { c.startService(new Intent(c, DownloadService.class)); } catch (Exception e) {
+            android.util.Log.w("bl2vr-steam", "download service not started: " + e);
+        }
     }
     static void stop(Context c) {
         try { c.stopService(new Intent(c, DownloadService.class)); } catch (Exception e) { }
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) try { nm.cancel(ID); } catch (Exception e) { }
     }
     /* new text in the notification (any thread) */
     static void update(Context c, String text, float percent) {
@@ -48,7 +57,10 @@ public class DownloadService extends Service {
     }
 
     @Override public int onStartCommand(Intent i, int flags, int startId) {
-        startForeground(ID, build(this, "Starting...", 0));
+        // a download that already ended (stop() came first) needs no notification
+        if (!SteamDownload.get().busy()) { stopSelf(); return START_NOT_STICKY; }
+        try { startForeground(ID, build(this, "Starting...", 0)); }
+        catch (Throwable e) { android.util.Log.w("bl2vr-steam", "no foreground notification: " + e); }   // downloads on, just without it
         return START_NOT_STICKY;
     }
     @Override public IBinder onBind(Intent i) { return null; }

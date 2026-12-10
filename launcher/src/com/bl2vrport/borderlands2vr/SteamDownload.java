@@ -143,12 +143,12 @@ public final class SteamDownload implements IDownloadListener {
         qr = null; percent = 0; depots.clear(); depotBytes.clear(); depotRaw.clear(); detail = ""; manifests = 0; checked = 0;
         checkedBytes = 0; onDiskBytes = 0; checkT = 0; checkSpeed = 0;
         new Thread(() -> onDiskBytes = folderBytes(new File(gameDir)), "steam-size").start(); speed = 0; speedT = 0;
-        DownloadService.start(app);      // keeps going with the headset off (foreground service)
         PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bl2vr:steam-download");
         android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) app.getSystemService(Context.WIFI_SERVICE);
         wifi = wm == null ? null : wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "bl2vr:steam-download");
         set(State.CONNECTING, "Connecting to Steam...");
+        DownloadService.start(app);      // keeps going with the headset off (foreground service); after busy() is true
         Thread t = new Thread(this::run, "steam-download");
         t.setDaemon(true);
         t.start();
@@ -343,8 +343,13 @@ public final class SteamDownload implements IDownloadListener {
         set(State.FAILED, "Download failed: " + (error.getMessage() != null ? error.getMessage() : error.toString()));
     }
     /** Steam's steps before any bytes move: file lists, then checking the files already on the headset */
+    /* the progress callbacks run on the downloader's own threads: an exception thrown here would close
+     * the whole launcher, so each one is caught and only logged */
     @Override public void onStatusUpdate(String message) {
-        if (state != State.DOWNLOADING) return;
+        try { statusUpdate(message); } catch (Throwable e) { android.util.Log.w("bl2vr-steam", "status update: " + e); }
+    }
+    void statusUpdate(String message) {
+        if (state != State.DOWNLOADING || message == null) return;
         String m = message;
         if (m.startsWith("Downloading manifest for depot")) { manifests++; m = "Getting Steam's file list (part " + manifests + ")..."; }
         else if (m.startsWith("Validating: ")) {
@@ -396,17 +401,20 @@ public final class SteamDownload implements IDownloadListener {
     }
     @Override public void onFileCompleted(int depotId, String fileName, float depotPercent) {
         depots.put(depotId, depotPercent);
-        update(fileName);
+        safeUpdate(fileName);
     }
     @Override public void onChunkCompleted(int depotId, float depotPercent, long compressed, long uncompressed) {
         depots.put(depotId, depotPercent);
         depotBytes.put(depotId, compressed);          // running total for this depot
         depotRaw.put(depotId, uncompressed);
-        update(null);
+        safeUpdate(null);
     }
     @Override public void onDepotCompleted(int depotId, long compressed, long uncompressed) {
         depots.put(depotId, 1f);
-        update(null);
+        safeUpdate(null);
+    }
+    void safeUpdate(String file) {
+        try { update(file); } catch (Throwable e) { android.util.Log.w("bl2vr-steam", "progress update: " + e); }
     }
 
     static final int GAME_DEPOT = 991261;            // the game itself; 228983/228990 are small Windows redistributables
