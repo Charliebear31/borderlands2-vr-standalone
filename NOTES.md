@@ -647,3 +647,22 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   WillowPlayerPawn: set (getall confirmed) but nothing changed. The arms switch between "Protea" VR
   arms and legacy arms with SetDualWieldSwitch / SetLeftSideControl (DualWieldActionSkill
   OnMidSkillSwitchToLegacyArmsAnimTree), not reachable from the console: needs a script patch.
+## 2026-12-10 (evening): left-hand findings, sharper textures
+- Left hand (parked by the user): the VR hands are one mesh (GearboxSkeletalMeshComponent_6,
+  Protea_Hands_Siren_Cutoff, AnimTree Protea_AnimTree_PlayerHands with VR_LHand / VR_LForearm skel
+  controls). f_140f4fcc0 (gen_202, pawn in RCX) writes those controls every frame through
+  FindSkelControl ([pawn+0x1558]+0x270 vtable +0x18). script_patch.c hooks both: the left controls
+  can be faded out (strength 0: hand gone) or copied from the right ones (place_on_gun: looked
+  broken). Gated by BL2VR_LEFT_ARM=1, off by default. The body mesh (LeftHandGrip / LeftHandIK) is
+  hidden in VR, so those controls never show. "The other hand model" seen during a jump is not
+  identified yet: record it first.
+- Launcher: no Game Improvements tab; finished improvements always on, unfinished always off.
+- Textures: BL2 VR's [SystemSettingsPCVR] has TextureQuality=2, the low-end PC bucket
+  (WillowCompat.ini: bucket 1 = 2, bucket 5 = 0, so 0 = high). Default now 1 (Normal), launcher
+  "Texture detail" Low/Normal/High; the streaming pool ([TextureStreaming] PoolSize=160) caps memory.
+- Texture mip bias (DXVK overlay d3d11_sampler.cpp, BL2VR_LOD_BIAS, launcher "Texture sharpening"):
+  "auto" = log2(render scale) with the upscaler on (-0.415 at 75%), on linear mipmapped samplers
+  only. Log "bl2vr: texture mip bias X" (app_process64_d3d11.log). Not yet seen in the headset:
+  check sharpness, shimmer and fps; Texture detail High needs a memory check (dumpsys meminfo).
+- Still a test option for speed: BL2VR_HDR11=1 (fp16 scene targets as B10G11R11, half the bytes
+  of the 9 ms of scene reopenings). Needs a headset look.

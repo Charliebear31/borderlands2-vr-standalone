@@ -86,6 +86,8 @@ static void ini_defaults(void) {
         { "[SystemSettings]", "DynamicShadows", "False" }, { "[SystemSettings]", "LightEnvironmentShadows", "False" },
         { "[SystemSettings]", "AmbientOcclusion", "False" }, { "[SystemSettings]", "bAllowWholeSceneDominantShadows", "False" },
         { "[SystemSettings]", "MaxAnisotropy", "2" }, { "[SystemSettings]", "DetailMode", "0" },
+        /* BL2 VR's own [SystemSettingsPCVR] TextureQuality=2 is the low-end bucket (0 = high) */
+        { "[SystemSettings]", "TextureQuality", "1" },
         /* GPU passes that barely show in the headset: separate translucency (only for depth of
          * field, which is off), subsurface scattering (skin), radial blur */
         { "[SystemSettings]", "bAllowSeparateTranslucency", "False" }, { "[SystemSettings]", "AllowSubsurfaceScattering", "False" },
@@ -230,6 +232,9 @@ static void game_improvements(const char *user) {
          * controls, normally used by animations like the jump, switched on while left grip is held.
          * shims_ovr.c lets the game see left grip only while the hands hold the gun together.
          * Confirmed in the headset 2026-12-09 ("onto the gun right"). */
+        /* 2026-12-10: the VR hands' left hand is put on the gun by script_patch.c (place_on_gun)
+         * while holding; turning the VR left-arm layer and controls off only dropped the hand to the
+         * hip (the animation underneath has no gun hold). The binding keeps the body's own hold. */
         static const char two_hand_cmd[] =
             "set SkelControlLeftHandGripWeapon StrengthTarget 1 | set SkelControlLeftHandGripWeapon ControlStrength 1"
             " | set WillowSkelControlHandPlacement StrengthTarget 1 | set WillowSkelControlHandPlacement ControlStrength 1"

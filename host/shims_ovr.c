@@ -114,7 +114,7 @@ static void put_pose_state(uint64_t dst, const float q[4], const float p[3], dou
  * controller, so its orientation is turned to follow the line from the right hand to the left
  * hand, keeping the angle the gun had to that line when grabbed. Left grip is hidden from the
  * game while holding (two_hand_holding, ovr_GetInputState). */
-static int two_hand_holding;
+int two_hand_holding;                                    /* also read by script_patch.c (left arm animation) */
 static void qrot(const float q[4], const float v[3], float r[3]) {   /* r = q v q* */
     float tx = 2 * (q[1] * v[2] - q[2] * v[1]), ty = 2 * (q[2] * v[0] - q[0] * v[2]), tz = 2 * (q[0] * v[1] - q[1] * v[0]);
     r[0] = v[0] + q[3] * tx + (q[1] * tz - q[2] * ty);

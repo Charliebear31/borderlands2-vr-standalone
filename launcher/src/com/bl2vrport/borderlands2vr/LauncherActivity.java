@@ -83,11 +83,13 @@ public class LauncherActivity extends Activity {
             s.put("BL2VR_Q3_04", "1");
             save();
         }
-        if (!"1".equals(s.get("BL2VR_IMPROVEMENTS_04"))) {
-            for (String k : READY_IMPROVEMENTS) s.put(k, "1");
-            s.put("BL2VR_IMPROVEMENTS_04", "1");
-            save();
-        }
+        /* no Game Improvements tab (user 2026-12-10): every finished improvement always on, the
+         * unfinished ones always off, HUD at 100% */
+        for (String k : READY_IMPROVEMENTS) s.put(k, "1");
+        for (String k : LOCKED_IMPROVEMENTS) s.put(k, "0");
+        s.put("BL2VR_HUD_SCALE", "1.00");
+        s.put("BL2VR_IMPROVEMENTS_04", "1");
+        save();
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         // background: the launcher's own design until the game is found, then the game's own key art
@@ -119,7 +121,7 @@ public class LauncherActivity extends Activity {
         root.addView(side, sp);
 
         LinearLayout bar = new LinearLayout(this);
-        String[] names = { "Play", "VR Settings", "Game Improvements" };
+        String[] names = { "Play", "VR Settings" };
         tabs = new Button[names.length];
         for (int i = 0; i < names.length; i++) {
             final int k = i;
@@ -306,7 +308,7 @@ public class LauncherActivity extends Activity {
             tabs[i].setBackground(round(i == k ? YELLOW : 0x30FFFFFF, 10));
         }
         page.removeAllViews();
-        if (k == 0) playPage(); else if (k == 1) vrPage(); else improvementsPage();
+        if (k == 0) playPage(); else vrPage();
     }
 
     void playPage() {
@@ -487,7 +489,7 @@ public class LauncherActivity extends Activity {
         Button reset = bigButton("Reset to default settings", CYAN, Color.BLACK);
         reset.setOnClickListener(v -> { defaults(s, true); save(); show(1); });
         page.addView(reset, lp(-1, 52, 0));
-        page.addView(note("Puts every setting here and in Game Improvements back to the defaults the port is tested with. This headset: " + headsetName() + "."));
+        page.addView(note("Puts every setting here back to the defaults the port is tested with. This headset: " + headsetName() + "."));
 
         page.addView(heading("Picture"));
         slider("Render scale", "BL2VR_RES_SCALE", 50, 130, 5, "%", 100);
@@ -496,7 +498,11 @@ public class LauncherActivity extends Activity {
         toggle("Character shadows", "ini [SystemSettings] LightEnvironmentShadows", null, "True", "False");
         toggle("Ambient occlusion", "ini [SystemSettings] AmbientOcclusion", "Expensive on every headset.", "True", "False");
         toggle("High detail", "ini [SystemSettings] DetailMode", "Extra small objects and effects.", "2", "0");
+        choice("Texture detail (BL2 VR's own VR setting is Low)", "ini [SystemSettings] TextureQuality",
+               new String[] { "2", "1", "0" }, new String[] { "Low", "Normal", "High" }, "");
         choice("Texture filtering", "ini [SystemSettings] MaxAnisotropy", new String[] { "2", "4", "8", "16" }, "x");
+        choice("Texture sharpening (makes up for a render scale under 100%)", "BL2VR_LOD_BIAS",
+               new String[] { "0", "auto" }, new String[] { "Off", "On" }, "");
         choice("Headset speed (0 battery saver - 3 boost)", "BL2VR_PERF", new String[] { "0", "1", "2", "3" }, "");
         choice("Sharpening (0 off, 1 normal, 2 quality)", "BL2VR_SHARPEN", new String[] { "0", "1", "2" }, "");
         choice("Upscaler: picture size on the headset (0 off; use with a lower render scale)", "BL2VR_UPSCALE", new String[] { "0", "0.90", "1.0", "1.2" }, "x");
@@ -539,6 +545,7 @@ public class LauncherActivity extends Activity {
     /* every finished Game Improvement: on by default (user 2026-12-10), and switched on once in 0.4
      * for installs that kept older "off" values (onCreate, BL2VR_IMPROVEMENTS_04) */
     static final String[] READY_IMPROVEMENTS = { "BL2VR_SPRINT", "BL2VR_HUD_TIGHT", "BL2VR_EXACT_AIM", "BL2VR_TWO_HAND", "BL2VR_SKIP_MOVIES" };
+    static final String[] LOCKED_IMPROVEMENTS = { "BL2VR_HAND_LOOT", "BL2VR_MANUAL_RELOAD", "BL2VR_REAL_SCOPES", "BL2VR_HIP_MAG", "BL2VR_MULTIPLAYER" };
     /* One set of defaults for every headset (user 2026-12-10: no Quest 2 / Quest 3 buttons, one reset
      * to "the same default settings that are mine"): the settings the port is played and tested with
      * on CharlieBear31's Quest 2. The 0.3 Quest 3 preset (100%, no upscaler, 90 Hz, all shadows) was
@@ -562,10 +569,14 @@ public class LauncherActivity extends Activity {
         s.put("ini [SystemSettings] bAllowWholeSceneDominantShadows", "False");
         s.put("ini [SystemSettings] DetailMode", "0");
         s.put("ini [SystemSettings] MaxAnisotropy", "2");
+        /* 0.4: BL2 VR's [SystemSettingsPCVR] has TextureQuality=2, the low-end PC bucket's (0 = high,
+         * WillowCompat.ini buckets); Normal is sharper and the texture pool (160 MB) caps the memory */
+        s.put("ini [SystemSettings] TextureQuality", "1");
+        s.put("BL2VR_LOD_BIAS", "auto");   // mip bias log2(render scale) with the upscaler (dxvk d3d11_sampler.cpp)
         // every finished improvement on (sprint, tighter HUD at 100%, exact aim, two-handed guns, movie skip)
         for (String k : READY_IMPROVEMENTS)
             if (reset || !s.containsKey(k)) s.put(k, "1");
-        for (String k : new String[] { "BL2VR_HAND_LOOT", "BL2VR_MANUAL_RELOAD", "BL2VR_REAL_SCOPES", "BL2VR_HIP_MAG" })
+        for (String k : LOCKED_IMPROVEMENTS)
             if (reset || !s.containsKey(k)) s.put(k, "0");
         if (reset || !s.containsKey("BL2VR_HUD_SCALE")) s.put("BL2VR_HUD_SCALE", "1.00");
     }
@@ -704,11 +715,13 @@ public class LauncherActivity extends Activity {
         page.addView(box, p);
     }
 
-    void choice(String title, String key, String[] values, String unit) {
+    void choice(String title, String key, String[] values, String unit) { choice(title, key, values, values, unit); }
+    void choice(String title, String key, String[] values, String[] labels, String unit) {
         page.addView(note(title));
         LinearLayout row = new LinearLayout(this);
-        for (String val : values) {
-            Button b = flatButton(val + unit);
+        for (int i = 0; i < values.length; i++) {
+            final String val = values[i];
+            Button b = flatButton(labels[i] + unit);
             boolean sel = val.equals(s.get(key));
             b.setTextColor(sel ? Color.BLACK : TEXT);
             b.setBackground(round(sel ? CYAN : 0x30FFFFFF, 8));

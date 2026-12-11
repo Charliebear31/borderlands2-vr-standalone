@@ -199,11 +199,138 @@ void bl2vr_hook_140ef9b10(Cpu *restrict c) {
     v[0] = x * cs - y * sn; v[1] = x * sn + y * cs;           /* UE: X forward, Y right, yaw + = right */
 }
 void rt_override(uint64_t addr, void (*fn)(Cpu *));
+uint64_t host_time_ns(void);
+
+/* WillowPlayerPawn.UpdateArmsToWandLocations (script native; exec wrapper 0x141041b20 reads three
+ * parameters and calls the pawn's vtable +0xf88): the VR arms follow the controllers ("wands").
+ * Logged to learn (1) the player pawn's vtable and its real arm / aim functions, (2) whether a jump
+ * (B, user: the left hand then holds the gun like the normal animation) stops the calls. */
+void f_141041b20(Cpu *restrict c);
+void bl2vr_hook_141041b20(Cpu *restrict c) {
+    static uint64_t seen[4]; static int nseen; static unsigned calls; static uint64_t t0;
+    uint64_t self = R8(0x8), vt = self ? M8(self) : 0;
+    int k = 0; while (k < nseen && seen[k] != vt) k++;
+    if (k == nseen && nseen < 4) {
+        seen[nseen++] = vt;
+        host_log("arms: UpdateArmsToWandLocations on %llx vtable %llx: +0xf88 %llx, +0xbd8 %llx, +0x480 %llx, +0xf40 %llx",
+                 (unsigned long long)self, (unsigned long long)vt, (unsigned long long)M8(vt + 0xf88), (unsigned long long)M8(vt + 0xbd8),
+                 (unsigned long long)M8(vt + 0x480), (unsigned long long)M8(vt + 0xf40));
+    }
+    calls++;
+    uint64_t now = host_time_ns();
+    if (!t0) t0 = now;
+    if (now - t0 >= 2000000000ull) { host_log("arms: %u calls in 2 s", calls); calls = 0; t0 = now; }
+    f_141041b20(c);
+}
+
+/* Two-handed hold, left arm (user 2026-12-10: "switch to the other hand model that holds the
+ * weapons"). The VR hands mesh (Protea_Hands_*_Cutoff, Protea_AnimTree_PlayerHands) plays the game's
+ * own gun-holding arm animation underneath; each frame AWillowPlayerPawn's VR arm update
+ * (0x140f4fcc0, R12 = pawn) looks up the skeleton controls VR_LHand and VR_LForearm through
+ * [pawn+0x1558]+0x270 (vtable +0x18, FindSkelControl) and pulls the left hand to the controller.
+ * While the hold is on, those two lookups answer "none", so the update leaves them alone; the
+ * left-grip binding (android_main.c) turns their strength and the VR_LArm_BoneMask layer down,
+ * and the animated left arm shows. Names: cached FNames at 0x141debfb8 (VR_LHand) and
+ * 0x141debfa8 (VR_LForearm), filled by that update before the lookups. */
+extern int two_hand_holding;
+typedef void (*GenFn)(Cpu *);
+GenFn rt_find_fn(uint64_t a);
+void f_140f4fcc0(Cpu *restrict c);
+/* Answering "none" froze the whole VR arms in the world (user: "they stay in place and I can walk
+ * around"): the update gives up. So the lookups are answered normally, the two controls are
+ * remembered, and after the update their strength (USkelControlBase +0x70 ControlStrength, +0x84
+ * StrengthTarget, +0x88 BlendTimeToGo; from SetSkelControlStrength 0x1406e9a30) is set to 0. */
+static GenFn find_ctl_orig;
+static uint64_t ctl_lhand, ctl_lforearm, ctl_rhand, ctl_rforearm;
+static void bl2vr_find_ctl(Cpu *restrict c) {
+    uint64_t n = R8(0x10);
+    find_ctl_orig(c);
+    if (!n) return;
+    if (n == M8(0x141debfb8ULL)) ctl_lhand = R8(0x0);
+    else if (n == M8(0x141debfa8ULL)) ctl_lforearm = R8(0x0);
+    else if (n == M8(0x141debfc0ULL)) ctl_rhand = R8(0x0);
+    else if (n == M8(0x141debfb0ULL)) ctl_rforearm = R8(0x0);
+}
+/* The hand on the gun (user: "now we need the fake hand appearing when it is gripped on"): while
+ * holding, the left hand and forearm controls (SkelControlSingleBone: +0xdc BoneTranslation
+ * float x3, +0xf4 BoneRotation int Pitch/Yaw/Roll; written by the VR arm update at 0x140f54106 /
+ * 0x140f55316) are set to the right hand's, moved by an offset in the right hand's own axes
+ * (X forward along the gun, Y right, Z up; game units) and turned by an extra rotation.
+ * Defaults below; <files>/lhand.txt "fwd right up pitch yaw roll" changes them live (tests). */
+static float lh_off[3] = { 20.f, -2.f, -5.f }, lh_rot[3] = { 0.f, 0.f, 0.f };
+static void lhand_tuning(void) {
+    static uint64_t next;
+    uint64_t now = host_time_ns();
+    if (now < next) return;
+    next = now + 1000000000ull;
+    const char *dir = getenv("DXVK_LOG_PATH");
+    char path[512];
+    if (!dir || snprintf(path, sizeof path, "%s/lhand.txt", dir) >= (int)sizeof path) return;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    float v[6];
+    if (fscanf(f, "%f %f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6 &&
+        memcmp(v, lh_off, sizeof lh_off) | memcmp(v + 3, lh_rot, sizeof lh_rot)) {
+        memcpy(lh_off, v, sizeof lh_off); memcpy(lh_rot, v + 3, sizeof lh_rot);
+        host_log("arms: lhand.txt fwd %.1f right %.1f up %.1f pitch %.0f yaw %.0f roll %.0f",
+                 (double)v[0], (double)v[1], (double)v[2], (double)v[3], (double)v[4], (double)v[5]);
+    }
+    fclose(f);
+}
+static void place_on_gun(uint64_t dst, uint64_t src) {
+    if (!dst || !src) return;
+    float t[3]; int32_t r[3];
+    for (int i = 0; i < 3; i++) { uint32_t u = M4(src + 0xdc + 4 * i); memcpy(&t[i], &u, 4); r[i] = (int32_t)M4(src + 0xf4 + 4 * i); }
+    const float k = 3.14159265f / 32768.f;
+    float sp = sinf(r[0] * k), cp = cosf(r[0] * k), sy = sinf(r[1] * k), cy = cosf(r[1] * k), sr = sinf(r[2] * k), cr = cosf(r[2] * k);
+    float X[3] = { cp * cy, cp * sy, sp };
+    float Y[3] = { sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp };
+    float Z[3] = { -(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp };
+    for (int i = 0; i < 3; i++) {
+        float v = t[i] + X[i] * lh_off[0] + Y[i] * lh_off[1] + Z[i] * lh_off[2];
+        uint32_t u; memcpy(&u, &v, 4); M4(dst + 0xdc + 4 * i) = u;
+        M4(dst + 0xf4 + 4 * i) = (uint32_t)(r[i] + (int32_t)(lh_rot[i] * 65536.f / 360.f));
+    }
+    union { float f; uint32_t u; } one = { 1.f };
+    M4(dst + 0x70) = one.u; M4(dst + 0x84) = one.u; M4(dst + 0x88) = 0;
+}
+static void ctl_strength(uint64_t ctl, float v) {
+    if (!ctl) return;
+    union { float f; uint32_t u; } x = { v };
+    M4(ctl + 0x70) = x.u; M4(ctl + 0x84) = x.u; M4(ctl + 0x88) = 0;
+}
+void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
+    static int state = -1;                                 /* -1 unknown, 0 off, 1 installed */
+    /* tests only (BL2VR_LEFT_ARM=1): the placed hand looked broken (user 2026-12-10) */
+    if (state < 0) { const char *e = getenv("BL2VR_LEFT_ARM"); state = e && *e == '1' ? 2 : 0; }
+    if (state == 2) {
+        uint64_t pawn = R8(0x8), mesh = pawn ? M8(pawn + 0x1558) : 0;
+        uint64_t vt = mesh ? M8(mesh + 0x270) : 0, fn = vt ? M8(vt + 0x18) : 0;
+        GenFn g = fn ? rt_find_fn(fn) : 0;
+        if (g) {
+            find_ctl_orig = g; rt_override(fn, bl2vr_find_ctl); state = 1;
+            host_log("arms: left-arm animation while holding (FindSkelControl %llx)", (unsigned long long)fn);
+        }
+    }
+    f_140f4fcc0(c);
+    static int was;
+    if (state == 1 && (two_hand_holding || was)) {
+        if (two_hand_holding) {
+            lhand_tuning();
+            place_on_gun(ctl_lhand, ctl_rhand); place_on_gun(ctl_lforearm, ctl_rforearm);
+        } else { ctl_strength(ctl_lhand, 1.f); ctl_strength(ctl_lforearm, 1.f); }
+        if (two_hand_holding != was) host_log("arms: left hand %s (controls %llx %llx)", two_hand_holding ? "animated" : "on the controller",
+                                              (unsigned long long)ctl_lhand, (unsigned long long)ctl_lforearm);
+        was = two_hand_holding;
+    }
+}
 
 void script_patches_start(void) {
     int any = 0;
     laser_hand_lock();
     rt_override(0x140ef9b10ULL, bl2vr_hook_140ef9b10);
+    rt_override(0x141041b20ULL, bl2vr_hook_141041b20);
+    rt_override(0x140f4fcc0ULL, bl2vr_hook_140f4fcc0);
     for (int k = 0; k < NPATCH; k++) {
         ScriptPatch *p = &patches[k];
         p->n = 0; while (p->n < 96 && p->pat[p->n] != END) p->n++;
