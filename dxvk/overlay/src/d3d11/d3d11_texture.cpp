@@ -182,7 +182,9 @@ namespace dxvk {
     // remapped in d3d11_view_rtv.cpp / d3d11_view_srv.cpp. Textures with
     // CPU access, UAV binding, MSAA or initial data keep their format.
     { static int on = -1;
-      if (on < 0) { const char* e = getenv("BL2VR_HDR11"); on = e && *e == '1'; }
+      // default on since 2026-12-10: 24-27 -> ~30 fps in a level, user saw no colour change
+      // (fire, glass, sky); BL2VR_HDR11=0 turns it off
+      if (on < 0) { const char* e = getenv("BL2VR_HDR11"); on = !(e && *e == '0'); }
       if (on && vkImage == VK_NULL_HANDLE
        && (m_desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT || m_desc.Format == DXGI_FORMAT_R16G16B16A16_TYPELESS)
        && (m_desc.BindFlags & D3D11_BIND_RENDER_TARGET)

@@ -88,6 +88,10 @@ static void ini_defaults(void) {
         { "[SystemSettings]", "MaxAnisotropy", "2" }, { "[SystemSettings]", "DetailMode", "0" },
         /* BL2 VR's own [SystemSettingsPCVR] TextureQuality=2 is the low-end bucket (0 = high) */
         { "[SystemSettings]", "TextureQuality", "1" },
+        /* the game's own values, set every start so an env.txt test of them never sticks */
+        { "[SystemSettings]", "Bloom", "True" }, { "[SystemSettings]", "FloatingPointRenderTargets", "True" },
+        { "[SystemSettings]", "bAllowDownsampledTranslucency", "False" },
+        /* Bloom=False tested 2026-12-10: 26-28 fps, no gain over ~30 with it on (noise) */
         /* GPU passes that barely show in the headset: separate translucency (only for depth of
          * field, which is off), subsurface scattering (skin), radial blur */
         { "[SystemSettings]", "bAllowSeparateTranslucency", "False" }, { "[SystemSettings]", "AllowSubsurfaceScattering", "False" },

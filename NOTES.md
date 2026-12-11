@@ -665,4 +665,9 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   only. Log "bl2vr: texture mip bias X" (app_process64_d3d11.log). Not yet seen in the headset:
   check sharpness, shimmer and fps; Texture detail High needs a memory check (dumpsys meminfo).
 - Still a test option for speed: BL2VR_HDR11=1 (fp16 scene targets as B10G11R11, half the bytes
-  of the 9 ms of scene reopenings). Needs a headset look.
+  of the 9 ms of scene reopenings). Needs a headset look.- 2026-12-10 late, headset results: texture mip bias full log2(0.75) shimmered on far floors; auto is
+  now half (-0.21, log line confirmed). BL2VR_HDR11 in a level: ~30 fps (24-27 before), user saw no
+  colour change -> on by default (BL2VR_HDR11=0 off). Bloom=False: 26-28 fps, no gain, stays on.
+  ini_defaults now resets Bloom / FloatingPointRenderTargets / bAllowDownsampledTranslucency every
+  start, so env.txt "ini" tests do not stick in the user ini. Not tested yet: downsampled translucency
+  (scratchpad env-dstrans.txt), render scale 0.70, a steady 36/24 fps cap.

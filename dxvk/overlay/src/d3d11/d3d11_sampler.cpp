@@ -44,8 +44,8 @@ namespace dxvk {
     info.usePixelCoord  = VK_FALSE;  // Not supported in D3D11
     
     // bl2vr: BL2VR_LOD_BIAS (launcher "Texture sharpening"): extra mip bias for mipmapped
-    // material textures. "auto" = log2(BL2VR_RES_SCALE) while the upscaler is on (the usual
-    // bias for upscaling: textures keep the detail of the full-size picture), a number = that
+    // material textures. "auto" = half of log2(BL2VR_RES_SCALE) while the upscaler is on (the
+    // usual upscaling bias, halved against shimmer), a number = that
     // bias, 0 or unset = off. Depth-compare samplers and single-level reads (MaxLOD 0) keep theirs.
     {
       static float bias = 1e9f;
@@ -56,14 +56,16 @@ namespace dxvk {
           const char* rs = getenv("BL2VR_RES_SCALE");
           const char* up = getenv("BL2VR_UPSCALE");
           float s = rs ? float(atof(rs)) : 1.0f;
+          // half the textbook log2(scale): the full -0.415 at 75% shimmered on far floors
+          // in the headset (user 2026-12-10)
           if (up && atof(up) > 0.0 && s > 0.3f && s < 0.99f)
-            bias = std::log2(s);
+            bias = 0.5f * std::log2(s);
         } else if (e) {
           bias = float(atof(e));
         }
         if (bias < -1.5f) bias = -1.5f;
         if (bias >  1.0f) bias =  1.0f;
-        Logger::info(str::format("bl2vr: texture mip bias ", bias));
+        Logger::warn(str::format("bl2vr: texture mip bias ", bias));
       }
       if (bias != 0.0f && !info.compareToDepth && desc.MaxLOD > 0.0f
        && info.minFilter == VK_FILTER_LINEAR)
