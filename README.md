@@ -2,7 +2,7 @@
 
 # Borderlands 2 VR Standalone
 
-Run **your own copy** of Borderlands 2 VR (PC, Steam) natively on a **Meta Quest 2**, with no PC and no streaming.
+Run **your own copy** of Borderlands 2 VR (PC, Steam) natively on a **Meta Quest 2** (Quest 3 also runs it), with no PC and no streaming.
 
 This repository contains **no game files and no game code**. You need to own Borderlands 2 VR on Steam (app 991260). The game's own files are copied to the headset, and this port runs them there.
 
@@ -24,18 +24,22 @@ Taken on a Quest 2 (left eye).
 - **Windows calls:** Windows, Steam, XAudio2 and DirectInput calls go to small replacement layers in `host/`.
 - **Graphics:** Direct3D 11 runs on the Quest's Vulkan driver through DXVK (`dxvk/` holds the few files changed for Android and for tile-based GPUs).
 - **VR:** the game's own OpenVR use is translated to OpenXR (`host/shims_openvr.c`, `host/shims_ovr.c`, `host/xr_quest.c`). The game still does its own stereo rendering, motion controls and VR menus.
-- **Launcher:** an Android launcher (`launcher/`) checks for the game files and holds the settings: render scale, upscaler, sharpening, refresh rate and more.
+- **Launcher:** an Android launcher (`launcher/`) checks for the game files, downloads them from Steam if you want, and holds the VR settings: render scale, upscaler, texture detail, sharpening, refresh rate and more. One "Reset to default settings" button puts back the settings the port is tested with.
 
 ## Features
 
 - **Upscaler:** render at 75% and upscale to the full headset size (a Catmull-Rom render pass at almost no cost)
+- **Sharper textures:** texture detail Normal by default (Borderlands 2 VR's own VR setting is Low), with Low / Normal / High in the launcher, plus texture sharpening for the 75% render scale
+- **Faster scene rendering:** the game's main picture is stored in a smaller format, half the memory traffic every frame
+- **Compositor sharpening:** the headset's own sharpening, on top of the upscaler
 - **Two-handed guns:** hold left grip near the gun to use the game's own left-hand IK pose
 - **Controls:** sprint on the left stick click, skip videos with A
-- **Compositor sharpening:** the headset's own sharpening, on top of the upscaler
-- **Launcher music:** the main menu theme, from your own game files
+- **Bullets go where you aim:** no random bullet spread (recoil stays)
+- **Tighter HUD:** the HUD sits closer to the middle of your view
 - **Menu pointer:** stays on the right hand (the other trigger no longer pulls it over)
+- **Launcher music:** the main menu theme, from your own game files
 
-Expect about 22-27 fps in a level on a Quest 2. The first launch takes longer; later launches reach the title menu in about 80 seconds. It's still a work in progress.
+These improvements are always on. Expect about 30 fps in a level on a Quest 2 (version 0.4). The first launch takes longer; later launches reach the title menu in about 80 seconds. It's still a work in progress.
 
 ## Installing (players)
 
@@ -59,6 +63,8 @@ Expect about 22-27 fps in a level on a Quest 2. The first launch takes longer; l
 - **The two eyes look swapped or wrong, or the game is laggy:** press "Reset to default settings" in VR Settings. If it still happens, please send `log.txt` from `Android/data/com.bl2vrport.borderlands2vr/files` in an issue.
 - **The launcher closes by itself:** open it again. The Play page then says where the reason was saved: `Android/data/com.bl2vrport.borderlands2vr/files/launcher-crash.txt`. Please attach that file, and `steam-log.txt` from the same folder if you were downloading, to an issue on this page.
 - **The game is slow or blurry:** lower "Render scale" a little and keep the Upscaler on. Settings take effect the next time the game starts.
+- **Far floors shimmer:** set "Texture sharpening" to Off in VR Settings.
+- **The game stays black at start:** close it and start it again. The black start's log is kept as `log.old.txt` in the same folder; please attach it to an issue.
 
 ## Building
 
