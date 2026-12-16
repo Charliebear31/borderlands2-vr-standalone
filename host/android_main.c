@@ -91,6 +91,8 @@ static void ini_defaults(void) {
         /* the game's own values, set every start so an env.txt test of them never sticks */
         { "[SystemSettings]", "Bloom", "True" }, { "[SystemSettings]", "FloatingPointRenderTargets", "True" },
         { "[SystemSettings]", "bAllowDownsampledTranslucency", "False" },
+        /* single-pass stereo, off in BL2 VR's own [SystemSettingsPCVR] (test with env.txt) */
+        { "[SystemSettings]", "InstancedStereo", "False" },
         /* Bloom=False tested 2026-12-10: 26-28 fps, no gain over ~30 with it on (noise) */
         /* GPU passes that barely show in the headset: separate translucency (only for depth of
          * field, which is off), subsurface scattering (skin), radial blur */
@@ -192,7 +194,7 @@ static void game_improvements(const char *user) {
      *   size). Confirmed in the headset 2026-12-09.
      * - Exact aim: WillowWeapon.AddSpread returns the aim unchanged when bDisableWeaponSpread is
      *   set; "set" changes it on every weapon object and the class default. */
-    char cmd[300] = "";
+    char cmd[700] = "";
     const char *sc = getenv("BL2VR_HUD_SCALE");
     if ((e = getenv("BL2VR_HUD_TIGHT")) && *e == '1')
         snprintf(cmd + strlen(cmd), sizeof cmd - strlen(cmd), "%sSetHUDScale %.2f", *cmd ? " | " : "", sc ? atof(sc) : 0.8);
@@ -208,6 +210,17 @@ static void game_improvements(const char *user) {
         snprintf(cmd + strlen(cmd), sizeof cmd - strlen(cmd), "%sSetHUDOffset %s", *cmd ? " | " : "", sc);
     if ((e = getenv("BL2VR_EXACT_AIM")) && *e == '1')
         snprintf(cmd + strlen(cmd), sizeof cmd - strlen(cmd), "%sset WillowWeapon bDisableWeaponSpread True", *cmd ? " | " : "");
+    /* No tunnel vision (user 2026-12-15: off for everyone): BL2 VR's comfort effect blacks out the
+     * edges of the view when moving/turning, and SCOPING / VEHICLE TUNNEL VISION force it while
+     * aiming or driving (seen as a black oval in the eye shots). WillowPlayerController's
+     * TunnelVisionOption, TunnelVisionWhileScopedOption, TunnelVisionInVehiclesOption (bytes,
+     * 0 = Off / None, set from the profile by SetTunnelVisionFromProfile) go to 0 and the current
+     * TunnelVisionStrength to 0. BL2VR_TUNNEL_VISION=1 keeps the game's own options. */
+    if (!((e = getenv("BL2VR_TUNNEL_VISION")) && *e == '1'))
+        snprintf(cmd + strlen(cmd), sizeof cmd - strlen(cmd),
+                 "%sset WillowPlayerController TunnelVisionOption 0 | set WillowPlayerController TunnelVisionWhileScopedOption 0"
+                 " | set WillowPlayerController TunnelVisionInVehiclesOption 0 | set WillowPlayerController TunnelVisionStrength 0",
+                 *cmd ? " | " : "");
     /* Black outlines: WillowScenePostProcess's EdgeDetectionPostProcessEffect samples TexelOffset (2)
      * render pixels away, so at the Quest's lower render size the lines come out thick and jagged.
      * The width follows the render scale (BL2VR_OUTLINE overrides it; 0 = the game's 2). */
@@ -251,7 +264,7 @@ static void game_improvements(const char *user) {
         ini_line_set(user, "WillowInput.ini", "[WillowGame.WillowPlayerInput]",
                      "Bindings=(Name=\"MotionController_Left_Grip1\",", gc && *gc ? gl : 0);
     }
-    char touch[400];
+    char touch[900];
     snprintf(touch, sizeof touch, "Bindings=(Name=\"MotionController_Left_Thumbstick_Touch\",Command=\"%s\")", cmd);
     ini_line_set(user, "WillowInput.ini", "[WillowGame.WillowPlayerInput]",
                  "Bindings=(Name=\"MotionController_Left_Thumbstick_Touch\",", *cmd ? touch : 0);

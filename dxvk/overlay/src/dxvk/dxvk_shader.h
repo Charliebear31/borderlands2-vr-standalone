@@ -303,6 +303,8 @@ namespace dxvk {
 
     static void eliminateInput(SpirvCodeBuffer& code, uint32_t location);
 
+    static void bl2vrRelaxPrecision(SpirvCodeBuffer& code);
+
   };
   
 

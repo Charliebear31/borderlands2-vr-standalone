@@ -670,4 +670,19 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   colour change -> on by default (BL2VR_HDR11=0 off). Bloom=False: 26-28 fps, no gain, stays on.
   ini_defaults now resets Bloom / FloatingPointRenderTargets / bAllowDownsampledTranslucency every
   start, so env.txt "ini" tests do not stick in the user ini. Not tested yet: downsampled translucency
-  (scratchpad env-dstrans.txt), render scale 0.70, a steady 36/24 fps cap.
+  (scratchpad env-dstrans.txt), render scale 0.70, a steady 36/24 fps cap.- 2026-12-15: black ring when aiming = BL2 VR's own tunnel vision (comfort): eye shots showed the
+  oval in the game's picture; the game's eye FOV never changed (new "ovr: eye N fov" change log in
+  shims_ovr.c). Now off for everyone: the left-stick touch binding sets WillowPlayerController
+  TunnelVisionOption / TunnelVisionWhileScopedOption / TunnelVisionInVehiclesOption /
+  TunnelVisionStrength to 0 (BL2VR_TUNNEL_VISION=1 keeps the game's). User: ring gone.
+- Speed tests 2026-12-15 (all dropped, env-gated or reset every start by ini_defaults):
+  - bAllowDownsampledTranslucency=True: 23-24 fps, no gain.
+  - ScreenPercentage at runtime ("scale set ScreenPercentage 70" on grip): the VR viewport never
+    changed -> no dynamic resolution through the game.
+  - InstancedStereo=True: picture "all messed up".
+  - BL2VR_HALF=1 (DXVK dxvk_shader.cpp bl2vrRelaxPrecision: RelaxedPrecision on fragment float
+    maths): "looks wrong", no clear fps gain (22-28).
+  - BL2VR_FOV_MARGIN (shims_ovr.c eye_fov, wider render FOV against reprojection edges): built, not
+    needed (the ring was tunnel vision), untested.
+  Not done: proper foveation (needs SUBSAMPLED images + subsampled samplers through all of DXVK),
+  Application SpaceWarp (needs a steady 36 fps first; the game is at 24-30).

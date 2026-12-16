@@ -50,6 +50,12 @@ static const float FOV_UP = 0.9004f, FOV_DOWN = 1.2349f, FOV_OUT = 1.3764f, FOV_
 static void eye_fov(int eye, float f[4]) {        /* ovrFovPort: UpTan, DownTan, LeftTan, RightTan */
     f[0] = FOV_UP; f[1] = FOV_DOWN;
     f[2] = eye ? FOV_IN : FOV_OUT; f[3] = eye ? FOV_OUT : FOV_IN;
+    /* BL2VR_FOV_MARGIN=0.08 (tests): the game renders a wider view than the panel shows, so the
+     * headset's frame fill-in (the game runs ~30 fps on a 72 Hz panel) has picture at the edges
+     * when the head turns instead of black. Costs (1+m)^2 of the pixels. */
+    static float m = -1;
+    if (m < 0) { const char *e = getenv("BL2VR_FOV_MARGIN"); m = e ? (float)atof(e) : 0.f; if (m < 0 || m > 0.3f) m = 0; }
+    for (int i = 0; i < 4; i++) f[i] *= 1.f + m;
 }
 static float ppt_x(void) { return (float)g_vr.width / (FOV_OUT + FOV_IN); }   /* pixels per tangent unit */
 static float ppt_y(void) { return (float)g_vr.height / (FOV_UP + FOV_DOWN); }
@@ -630,6 +636,16 @@ SO(ovr_SubmitFrame) {
             float b[4] = { x / tw, y / th, (x + w) / tw, (y + h) / th };
             uint64_t f = lay + 56 + 16ull * e;
             float fov[4] = { getf(f + 8), getf(f + 12), getf(f), getf(f + 4) };   /* left right up down */
+            { /* each change of the game's eye FOV or viewport, logged (black borders when aiming, 2026-12-15) */
+              static float lf[2][4], lb[2][4]; static int nlog;
+              float df = 0, db = 0;
+              for (int k = 0; k < 4; k++) { df = fmaxf(df, fabsf(fov[k] - lf[e][k])); db = fmaxf(db, fabsf(b[k] - lb[e][k])); }
+              if ((df > 0.01f || db > 0.005f) && nlog < 400) {
+                  nlog++;
+                  host_log("ovr: eye %d fov tan L%.3f R%.3f U%.3f D%.3f, viewport %.3f %.3f %.3f %.3f (tex %.0fx%.0f)",
+                           e, fov[0], fov[1], fov[2], fov[3], b[0], b[1], b[2], b[3], tw, th);
+                  memcpy(lf[e], fov, 16); memcpy(lb[e], b, 16);
+              } }
             xr_set_layer_fov(e, fov);
             { float rq[4], rp[3]; get_pose_standing(lay + 88 + 28ull * e, rq, rp); xr_set_layer_pose(e, rq, rp); }
             g_vr.eye_tex[e] = GA(ch->tex[idx]); memcpy(g_vr.eye_bounds[e], b, 16);
