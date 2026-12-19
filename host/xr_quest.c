@@ -780,7 +780,22 @@ static int frame_begin_inner(void) {
     if (!xrunning) { pthread_mutex_unlock(&xmx); return 0; }
     if (in_frame) { pthread_mutex_unlock(&xmx); return 1; }      /* the last frame never got its eyes: keep it */
     XrFrameWaitInfo wi = { XR_TYPE_FRAME_WAIT_INFO }; fstate.type = XR_TYPE_FRAME_STATE; fstate.next = 0;
-    if (!xr_ok(pxrWaitFrame(xs, &wi, &fstate), "xrWaitFrame")) { pthread_mutex_unlock(&xmx); return 0; }
+    {   /* BL2VR_FPS_CAP=36 (tests, for SpaceWarp): no frame begins sooner than 1/cap after the last
+         * one, so a game faster than the cap shows every frame for the same number of refreshes.
+         * Slept just short of the slot; xrWaitFrame then lines it up with the display. */
+        static int cap = -1; static uint64_t last_ns;
+        if (cap < 0) { const char *e = getenv("BL2VR_FPS_CAP"); cap = e ? atoi(e) : 0; if (cap < 10 || cap > 120) cap = 0; host_log("xr: frame cap %d", cap); }
+        if (cap) {
+            uint64_t slot = 1000000000ull / (uint64_t)cap, now = host_time_ns();
+            if (last_ns && now - last_ns + 3000000ull < slot) {
+                uint64_t ns = slot - 3000000ull - (now - last_ns);
+                struct timespec ts = { (time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull) };
+                pthread_mutex_unlock(&xmx); nanosleep(&ts, 0); pthread_mutex_lock(&xmx);
+            }
+        }
+        if (!xr_ok(pxrWaitFrame(xs, &wi, &fstate), "xrWaitFrame")) { pthread_mutex_unlock(&xmx); return 0; }
+        last_ns = host_time_ns();
+    }
     XrFrameBeginInfo bi = { XR_TYPE_FRAME_BEGIN_INFO };
     dev_lock(); XrResult br = pxrBeginFrame(xs, &bi); dev_unlock();
     if (XR_FAILED(br)) { xr_ok(br, "xrBeginFrame"); pthread_mutex_unlock(&xmx); return 0; }

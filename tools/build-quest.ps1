@@ -45,12 +45,6 @@ $man = "$dir\AndroidManifest.xml"
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
   <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
   <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
-  <!-- launcher "Download from Steam" (SteamDownload.java) -->
-  <uses-permission android:name="android.permission.INTERNET" />
-  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-  <uses-permission android:name="android.permission.WAKE_LOCK" />
-  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
   <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
   <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" android:version="1" />
@@ -67,8 +61,8 @@ $man = "$dir\AndroidManifest.xml"
       android:extractNativeLibs="true" android:allowNativeHeapPointerTagging="false" android:largeHeap="true">
     <meta-data android:name="com.oculus.supportedDevices" android:value="quest2|questpro|quest3|quest3s" />
     <!--SPLASH-->
-    <!-- the launcher (LauncherActivity.java): a flat window in Quest Home; its Launch Game button starts the game -->
-    <activity android:name="com.bl2vrport.borderlands2vr.LauncherActivity" android:exported="true"
+    <!-- the boot screen (BootActivity.java): a flat window in Quest Home with the logo; it starts the game by itself -->
+    <activity android:name="com.bl2vrport.borderlands2vr.BootActivity" android:exported="true"
         android:theme="@android:style/Theme.Material.NoActionBar" android:screenOrientation="landscape">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
@@ -77,11 +71,9 @@ $man = "$dir\AndroidManifest.xml"
         <category android:name="com.oculus.intent.category.2D" />
       </intent-filter>
     </activity>
-    <!-- keeps "Download from Steam" going with the headset off (DownloadService.java) -->
-    <service android:name="com.bl2vrport.borderlands2vr.DownloadService" android:exported="false" />
     <profileable android:shell="true" />
     <!-- hybrid app (Meta): the game runs in its own process and is started on the main display
-         (LauncherActivity.launch); otherwise it opens as a black rectangle inside the launcher panel -->
+         (BootActivity.launch); otherwise it opens as a black rectangle inside the launcher panel -->
     <activity android:name="android.app.NativeActivity" android:exported="true" android:launchMode="singleTask"
         android:process=":vr_process" android:resizeableActivity="false"
         android:screenOrientation="landscape" android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|uiMode|density">
@@ -114,67 +106,9 @@ $cls = "$dir\launcher-classes"; $dex = "$dir\launcher-dex"
 foreach ($d in $cls, $dex) { if ($d.StartsWith('E:\bl2vr\build-a64\') -and (Test-Path -LiteralPath $d)) { Remove-Item -LiteralPath $d -Recurse -Force } }
 New-Item -ItemType Directory -Force $cls, $dex | Out-Null
 $java = @(Get-ChildItem "$root\bl2vr\launcher\src" -Recurse -Filter *.java | ForEach-Object FullName)
-# "Download from Steam" libraries (tools\fetch-steam-libs.ps1 -> E:\bl2vr\maven): JavaSteam and what it
-# needs. okhttp: the Android build (okhttp-android, same classes) instead of okhttp-jvm. AARs: their
-# classes.jar; zstd-jni's arm64 native library goes into lib/arm64-v8a.
-$mvn = 'E:\bl2vr\maven'
-if (-not (Test-Path "$mvn\javasteam-1.8.0.jar")) { throw "missing ${mvn}: run tools\fetch-steam-libs.ps1" }
-$aarDir = "$dir\aar"
-if ($aarDir.StartsWith('E:\bl2vr\build-a64\') -and (Test-Path -LiteralPath $aarDir)) { Remove-Item -LiteralPath $aarDir -Recurse -Force }
-New-Item -ItemType Directory -Force $aarDir | Out-Null
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$libJars = @(Get-ChildItem $mvn -Filter *.jar | Where-Object { $_.Name -notmatch '^okhttp-jvm-|^javasteam-1\.8\.0\.jar$' } | ForEach-Object FullName)
-# JavaSteam saves/loads Steam's file lists unbuffered (minutes on /sdcard): point those two calls at
-# launcher ManifestIO.java instead (tools\PatchCall.java). The jar in E:\bl2vr\maven is left as it is.
-$jsJar = "$aarDir\javasteam-1.8.0-buffered.jar"
-Copy-Item -LiteralPath "$mvn\javasteam-1.8.0.jar" -Destination $jsJar -Force
-$jsCls = "$aarDir\jspatch"
-New-Item -ItemType Directory -Force "$jsCls\in\dragonbra\javasteam\types" | Out-Null
-$jz = [IO.Compression.ZipFile]::OpenRead($jsJar)
-foreach ($n in 'DepotManifest.class', 'DepotManifest$Companion.class') {
-  [IO.Compression.ZipFileExtensions]::ExtractToFile($jz.GetEntry("in/dragonbra/javasteam/types/$n"), "$jsCls\$n.orig", $true)
-}
-$jz.Dispose()
-$dm = 'in/dragonbra/javasteam/types/DepotManifest'
-& "$jdk\java.exe" "$PSScriptRoot\PatchCall.java" "$jsCls\DepotManifest.class.orig" "$jsCls\in\dragonbra\javasteam\types\DepotManifest.class" `
-    saveToFile $dm serialize '(Ljava/io/OutputStream;)V' `
-    com/bl2vrport/borderlands2vr/ManifestIO serialize "(L$dm;Ljava/io/OutputStream;)V"
-if ($LASTEXITCODE -ne 0) { throw 'PatchCall failed (saveToFile)' }
-& "$jdk\java.exe" "$PSScriptRoot\PatchCall.java" "$jsCls\DepotManifest`$Companion.class.orig" "$jsCls\in\dragonbra\javasteam\types\DepotManifest`$Companion.class" `
-    loadFromFile "$dm`$Companion" deserialize "(Ljava/io/InputStream;)L$dm;" `
-    com/bl2vrport/borderlands2vr/ManifestIO deserialize "(L$dm`$Companion;Ljava/io/InputStream;)L$dm;"
-if ($LASTEXITCODE -ne 0) { throw 'PatchCall failed (loadFromFile)' }
-& "$jdk\jar.exe" uf $jsJar -C $jsCls in
-if ($LASTEXITCODE -ne 0) { throw 'jar update failed (javasteam)' }
-$libJars += $jsJar
-foreach ($aar in Get-ChildItem $mvn -Filter *.aar) {
-  $z = [IO.Compression.ZipFile]::OpenRead($aar.FullName)
-  foreach ($e in $z.Entries) {
-    if ($e.FullName -eq 'classes.jar') {
-      $j = "$aarDir\$($aar.BaseName).jar"; [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $j, $true); $libJars += $j
-    } elseif ($e.FullName -like 'jni/arm64-v8a/*.so') {
-      [IO.Compression.ZipFileExtensions]::ExtractToFile($e, "$dir\lib\arm64-v8a\$($e.Name)", $true)
-    }
-  }
-  $z.Dispose()
-}
-# the libraries' resource files (META-INF/services etc.) go to the APK's root, as Gradle would put them
-$resDir = "$aarDir\javares"
-New-Item -ItemType Directory -Force $resDir | Out-Null
-foreach ($j in $libJars) {
-  $z = [IO.Compression.ZipFile]::OpenRead($j)
-  foreach ($e in $z.Entries) {
-    $n = $e.FullName
-    if ($n.EndsWith('/') -or $n.EndsWith('.class') -or $n -match '^META-INF/(MANIFEST\.MF|.*\.(SF|RSA|DSA|EC)|versions/|maven/|proguard/|com\.android\.tools/|LICENSE|NOTICE)' -or $n -match 'module-info') { continue }
-    $t = Join-Path $resDir ($n -replace '/', '\')
-    New-Item -ItemType Directory -Force (Split-Path $t) | Out-Null
-    if ($n -like 'META-INF/services/*' -and (Test-Path -LiteralPath $t)) {      # merge service lists
-      [IO.File]::AppendAllText($t, "`n" + (New-Object IO.StreamReader($e.Open())).ReadToEnd())
-    } else { [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $t, $true) }
-  }
-  $z.Dispose()
-}
-& "$jdk\javac.exe" -encoding UTF-8 --release 11 -nowarn -XDsuppressNotes -classpath ("$sdk\platforms\android-34\android.jar;" + ($libJars -join ';')) -d $cls @java
+$libJars = @()
+New-Item -ItemType Directory -Force "$dir\aar\javares" | Out-Null; $resDir = "$dir\aar\javares"
+& "$jdk\javac.exe" -encoding UTF-8 --release 11 -nowarn -XDsuppressNotes -classpath "$sdk\platforms\android-34\android.jar" -d $cls @java
 if ($LASTEXITCODE -ne 0) { throw 'javac failed' }
 $classes = @(Get-ChildItem $cls -Recurse -Filter *.class | ForEach-Object FullName)
 $env:JAVA_HOME = "$root\buildtools\jdk"
@@ -204,13 +138,9 @@ foreach ($so in 'E:\bl2vr\dxvk-a64\src\d3d11\libdxvk_d3d11.so', 'E:\bl2vr\dxvk-a
   Copy-Item $so "$dir\lib\arm64-v8a\" -Force
 }
 Copy-Item -LiteralPath "$oxr\jni\arm64-v8a\libopenxr_loader.so" -Destination "$dir\lib\arm64-v8a\libopenxr_loader.so" -Force
-# launcher music on the headset (tools\build-wemdec.ps1: vgmstream + libvorbis, launcher\jni\wemdec.c)
-if (-not (Test-Path 'E:\bl2vr\wemdec\libwemdec.so')) { Pop-Location; throw 'missing libwemdec.so: run tools\build-wemdec.ps1' }
-Copy-Item -LiteralPath 'E:\bl2vr\wemdec\libwemdec.so' -Destination "$dir\lib\arm64-v8a\libwemdec.so" -Force
 $dexNames = @()
 foreach ($dx in Get-ChildItem $dex -Filter 'classes*.dex') { Copy-Item $dx.FullName "$dir\$($dx.Name)" -Force; $dexNames += $dx.Name }
-$zstdSo = @(Get-ChildItem "$dir\lib\arm64-v8a" -Filter 'libzstd-jni*.so' | ForEach-Object { "lib/arm64-v8a/$($_.Name)" })
-& "$root\buildtools\jdk\bin\jar.exe" uf $unsigned @dexNames lib/arm64-v8a/libbl2vr.so lib/arm64-v8a/libdxvk_d3d11.so lib/arm64-v8a/libdxvk_dxgi.so lib/arm64-v8a/libopenxr_loader.so lib/arm64-v8a/libwemdec.so @zstdSo -C $resDir . 2>$null
+& "$root\buildtools\jdk\bin\jar.exe" uf $unsigned @dexNames lib/arm64-v8a/libbl2vr.so lib/arm64-v8a/libdxvk_d3d11.so lib/arm64-v8a/libdxvk_dxgi.so lib/arm64-v8a/libopenxr_loader.so 2>$null
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'adding the native libraries failed' }
 Pop-Location
 & "$bt\zipalign.exe" -f -p 4 $unsigned $aligned
