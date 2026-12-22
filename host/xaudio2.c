@@ -37,6 +37,9 @@ static float u2f(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
 static float ring[RING];
 static volatile uint32_t ring_w, ring_r;          /* sample counters (mod RING by index) */
 static uint32_t ring_fill(void) { return ring_w - ring_r; }
+/* set by xr_quest.c while the XR session is stopped (the player left to the home menu or took the
+ * headset off): the game goes on running behind it and was still heard */
+volatile int g_audio_muted;
 #if defined(__ANDROID__)
 static AAudioStream *astream;
 static volatile uint64_t a_calls, a_frames, a_short;
@@ -45,7 +48,7 @@ static aaudio_data_callback_result_t a_cb(AAudioStream *s, void *u, void *data, 
     a_calls++; a_frames += (uint64_t)frames; if (ring_fill() < (uint32_t)frames * OUT_CH) a_short++;
     float *o = data; uint32_t need = (uint32_t)frames * OUT_CH, have = ring_fill();
     uint32_t n = have < need ? have : need, r = ring_r;
-    for (uint32_t i = 0; i < n; i++) o[i] = ring[(r + i) % RING];
+    for (uint32_t i = 0; i < n; i++) o[i] = g_audio_muted ? 0 : ring[(r + i) % RING];
     for (uint32_t i = n; i < need; i++) o[i] = 0;
     __atomic_store_n(&ring_r, r + n, __ATOMIC_RELEASE);
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
