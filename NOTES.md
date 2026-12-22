@@ -696,3 +696,9 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
 - Open: jump dump test for the left grip (scratchpad env-jumpdump.txt), crosshair
   (env BL2VR_GRIP_CMD=set GlobalsDefinition ProteaFirstPersonHandOffset (X=0,Y=-4,Z=0) first:
   does the gun model move?), black start (cause unknown).
+- Crosshair attempt (same day, unverified): script_patch.c turns the VR right hand's BoneRotation
+  yaw by BL2VR_GUN_YAW (default 2 deg right) after the arm update 0x140f4fcc0. Judge looking down
+  the sights; wrong way -> -2, off -> 0 (env.txt). Decompile: the update only writes bone
+  translation/rotation, never control strength, so nothing there switches the left arm.
+- Meta docs: Quest 2 has no CPU/GPU level trading (Quest 3 only); GPU 5 needs dynamic resolution;
+  the host already asks for BOOST. No free clock headroom.

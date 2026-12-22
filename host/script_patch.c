@@ -301,20 +301,36 @@ static void ctl_strength(uint64_t ctl, float v) {
 }
 void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
     static int state = -1;                                 /* -1 unknown, 0 off, 1 installed */
-    /* tests only (BL2VR_LEFT_ARM=1): the placed hand looked broken (user 2026-12-10) */
-    if (state < 0) { const char *e = getenv("BL2VR_LEFT_ARM"); state = e && *e == '1' ? 2 : 0; }
+    /* BL2VR_LEFT_ARM=1 is tests only: the placed hand looked broken (user 2026-12-10).
+     * BL2VR_GUN_YAW (degrees, + = right, default 2, 0 = the game's own): the crosshair and the
+     * bullets sit about 2 degrees right of the gun's sights (user 2026-12-19), so the gun model
+     * (the VR right hand's BoneRotation yaw, rewritten by the update every frame) is turned to
+     * meet them. Aim is not touched. */
+    static int left_arm; static int32_t gun_yaw;
+    if (state < 0) {
+        const char *e = getenv("BL2VR_LEFT_ARM"); left_arm = e && *e == '1';
+        const char *g = getenv("BL2VR_GUN_YAW");
+        gun_yaw = (int32_t)((g ? (float)atof(g) : 2.f) * 65536.f / 360.f);
+        state = left_arm || gun_yaw ? 2 : 0;
+    }
     if (state == 2) {
         uint64_t pawn = R8(0x8), mesh = pawn ? M8(pawn + 0x1558) : 0;
         uint64_t vt = mesh ? M8(mesh + 0x270) : 0, fn = vt ? M8(vt + 0x18) : 0;
         GenFn g = fn ? rt_find_fn(fn) : 0;
         if (g) {
             find_ctl_orig = g; rt_override(fn, bl2vr_find_ctl); state = 1;
-            host_log("arms: left-arm animation while holding (FindSkelControl %llx)", (unsigned long long)fn);
+            host_log("arms: VR hand controls hooked (FindSkelControl %llx, gun yaw %d, left arm %d)", (unsigned long long)fn, gun_yaw, left_arm);
         }
     }
     f_140f4fcc0(c);
+    if (state == 1 && gun_yaw && ctl_rhand) {
+        /* the update can return early and leave last frame's value: add only to a fresh one */
+        static uint64_t who; static int32_t put;
+        int32_t yaw = (int32_t)M4(ctl_rhand + 0xf8);
+        if (ctl_rhand != who || yaw != put) { who = ctl_rhand; put = yaw + gun_yaw; M4(ctl_rhand + 0xf8) = (uint32_t)put; }
+    }
     /* tests: what the game itself does to the four VR arm controls (strength, e.g. during a jump) */
-    if (state == 1) {
+    if (state == 1 && left_arm) {
         static float last[4] = { -1, -1, -1, -1 }; static int lines;
         uint64_t ctl[4] = { ctl_lhand, ctl_lforearm, ctl_rhand, ctl_rforearm };
         for (int i = 0; i < 4 && lines < 400; i++) {
@@ -327,7 +343,7 @@ void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
         }
     }
     static int was;
-    if (state == 1 && (two_hand_holding || was)) {
+    if (state == 1 && left_arm && (two_hand_holding || was)) {
         if (two_hand_holding) {
             lhand_tuning();
             place_on_gun(ctl_lhand, ctl_rhand); place_on_gun(ctl_lforearm, ctl_rforearm);
