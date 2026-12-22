@@ -313,6 +313,19 @@ void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
         }
     }
     f_140f4fcc0(c);
+    /* tests: what the game itself does to the four VR arm controls (strength, e.g. during a jump) */
+    if (state == 1) {
+        static float last[4] = { -1, -1, -1, -1 }; static int lines;
+        uint64_t ctl[4] = { ctl_lhand, ctl_lforearm, ctl_rhand, ctl_rforearm };
+        for (int i = 0; i < 4 && lines < 400; i++) {
+            if (!ctl[i]) continue;
+            union { float f; uint32_t u; } s = { 0 }, tg = { 0 }; s.u = M4(ctl[i] + 0x70); tg.u = M4(ctl[i] + 0x84);
+            if (fabsf(s.f - last[i]) > 0.02f) {
+                lines++; last[i] = s.f;
+                host_log("arms: control %d (0 lhand 1 lforearm 2 rhand 3 rforearm) strength %.2f target %.2f", i, (double)s.f, (double)tg.f);
+            }
+        }
+    }
     static int was;
     if (state == 1 && (two_hand_holding || was)) {
         if (two_hand_holding) {

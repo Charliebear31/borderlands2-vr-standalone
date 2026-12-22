@@ -686,3 +686,13 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
     needed (the ring was tunnel vision), untested.
   Not done: proper foveation (needs SUBSAMPLED images + subsampled samplers through all of DXVK),
   Application SpaceWarp (needs a steady 36 fps first; the game is at 24-30).
+## 2026-12-22 (overnight, headset not worn: nothing below is checked in the headset)
+- LauncherActivity and the Steam download are gone (2026-12-19): BootActivity shows the logo and
+  starts the game. It now also wants Engine and Gearbox\Config\GearboxEngine.ini before starting.
+- First run on a fresh install had none of the ini settings or bindings (the ini files did not exist
+  yet). CloseHandle now tells android_main when the game writes an .ini in the user folder
+  (host_ini_written), which applies them at once. To check: log.txt of a first start has "ini:" lines.
+- Logs: log.old2.txt keeps one more start.
+- Open: jump dump test for the left grip (scratchpad env-jumpdump.txt), crosshair
+  (env BL2VR_GRIP_CMD=set GlobalsDefinition ProteaFirstPersonHandOffset (X=0,Y=-4,Z=0) first:
+  does the gun model move?), black start (cause unknown).

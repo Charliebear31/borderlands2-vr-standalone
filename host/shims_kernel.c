@@ -329,7 +329,9 @@ S(ExitProcess) { host_log("game called ExitProcess(%u)", (unsigned)ARG(0)); exit
 S(TerminateProcess) { host_log("game called TerminateProcess(%u)", (unsigned)ARG(1)); exit((int)ARG(1)); }
 
 /* ================= files ================= */
-typedef struct { FILE *f; char path[1100]; int console; int movie; } HFile;
+typedef struct { FILE *f; char path[1100]; int console; int movie; int written; } HFile;
+/* set by the Quest host (android_main.c): told when the game has written and closed an .ini */
+void (*host_ini_written)(const char *path);
 /* movie files (.bik, not the loading screen's) open now: A on the right controller skips them
  * (BL2VR_SKIP_MOVIES, shims_ext.c XInputGetState) */
 int g_movies_open;
@@ -392,7 +394,7 @@ static uint64_t file_create(char *hp, size_t cap, uint32_t access, uint32_t disp
     else if (disp == 2) f = fopen(hp, "w+b");
     else f = fopen(hp, exists ? (write ? "r+b" : "rb") : "w+b");
     if (!f) { g_last_error = errno == ENOENT ? 3 : 5; return INVALID_H; }
-    HFile *h = calloc(1, sizeof *h); h->f = f; snprintf(h->path, sizeof h->path, "%s", hp);
+    HFile *h = calloc(1, sizeof *h); h->f = f; snprintf(h->path, sizeof h->path, "%s", hp); h->written = write;
     { size_t L = strlen(hp); if (L > 4 && !strcasecmp(hp + L - 4, ".bik")) {
         const char *base = strrchr(hp, '/'); base = base ? base + 1 : hp;
         if (strncasecmp(base, "Loading", 7)) { h->movie = 1; __atomic_add_fetch(&g_movies_open, 1, __ATOMIC_SEQ_CST); }
@@ -416,7 +418,9 @@ static FILE *fh(uint64_t h) { HFile *f = hfile(h); return f ? f->f : 0; }
 S(CloseHandle) {
     Handle *x = handle_get(ARG(0), 0);
     if (!x) RET(0);
-    if (x->type == H_FILE) { HFile *f = x->p; if (f->movie) __atomic_sub_fetch(&g_movies_open, 1, __ATOMIC_SEQ_CST); if (!f->console) fclose(f->f); free(f); }
+    if (x->type == H_FILE) { HFile *f = x->p; if (f->movie) __atomic_sub_fetch(&g_movies_open, 1, __ATOMIC_SEQ_CST); if (!f->console) fclose(f->f);
+        if (f->written && host_ini_written) { size_t L = strlen(f->path); if (L > 4 && !strcasecmp(f->path + L - 4, ".ini")) host_ini_written(f->path); }
+        free(f); }
     else if (x->type == H_FIND) { /* FindClose's job */ }
     /* events / threads: the object stays alive, other threads may still wait on it */
     if (x->type == H_FILE || x->type == H_MAPPING || x->type == H_MISC) handle_free(ARG(0));

@@ -410,6 +410,22 @@ SO(ovr_GetInputState) {
      * (android_main.c), so the game sees left grip only while the hands hold the gun together. */
     { static int th = -1; if (th < 0) { const char *e = getenv("BL2VR_TWO_HAND"); th = e && *e == '1'; }
       if (th && !two_hand_holding) { putf(p + 24, 0.f); putf(p + 60, 0.f); } }
+    /* BL2VR_JUMP_DUMP=1 (env.txt, tests): the left-grip binding (BL2VR_GRIP_CMD, getall dumps) is
+     * fired by the host 0.35 s after A or B on the right controller goes down (in the air) and
+     * again 3 s after (on the ground), for the first 3 presses. The real left grip is hidden. */
+    { static int on = -1, n; static double at = -1; static uint32_t was;
+      if (on < 0) { const char *e = getenv("BL2VR_JUMP_DUMP"); on = e && *e == '1'; }
+      if (on) {
+          uint32_t b = g_touch.buttons & 3u;
+          putf(p + 24, 0.f); putf(p + 60, 0.f);
+          if ((b & ~was) && at < 0 && n < 3) { at = t; n++; host_log("ovr: jump dump %d armed (buttons %x)", n, b); }
+          was = b;
+          if (at >= 0) {
+              double d = t - at;
+              if ((d > 0.35 && d < 0.50) || (d > 3.0 && d < 3.15)) { putf(p + 24, 1.f); putf(p + 60, 1.f); }
+              if (d > 3.2) at = -1;
+          }
+      } }
     /* BL2VR_PRESS=s1,s2,... (env.txt, tests): right trigger held 0.3 s at those seconds after the first input poll */
     {
         static double t0 = -1; static float at[16]; static int nat = -1;

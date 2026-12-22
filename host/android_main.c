@@ -43,7 +43,8 @@ static void log_start(const char *dir) {
     char p[512]; snprintf(p, sizeof p, "%s/log.txt", dir ? dir : "/sdcard");
     /* the previous run's log stays as log.old.txt (a launch that stayed black was restarted, and
      * its log was gone: user 2026-12-10 "black screen ... it happens sometimes") */
-    { char o[520]; snprintf(o, sizeof o, "%s/log.old.txt", dir ? dir : "/sdcard"); rename(p, o); }
+    { char o[520], o2[520]; snprintf(o, sizeof o, "%s/log.old.txt", dir ? dir : "/sdcard");
+      snprintf(o2, sizeof o2, "%s/log.old2.txt", dir ? dir : "/sdcard"); rename(o, o2); rename(p, o); }
     logf_ = fopen(p, "w");
     int fds[2]; if (pipe(fds)) return;
     dup2(fds[1], 2); dup2(fds[1], 1);
@@ -345,6 +346,20 @@ static void on_cmd(struct android_app *app, int32_t cmd) {
         fprintf(stderr, "window %s\n", h);
     }
 }
+/* A fresh install has no ini files yet: the game writes them during its first start, so the
+ * settings and improvements go in as soon as it closes each one (before, the whole first run had
+ * the PC graphics settings, no sprint and the tunnel vision). */
+extern void (*host_ini_written)(const char *path);
+static void ini_written(const char *path) {
+    static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
+    const char *user = getenv("BL2VR_USER_DIR");
+    const char *base = strrchr(path, '/'); base = base ? base + 1 : path;
+    if (!user || strncmp(path, user, strlen(user))) return;
+    pthread_mutex_lock(&mx);
+    if (!strcasecmp(base, "WillowEngine.ini")) quest_ini_defaults(user);
+    else if (!strcasecmp(base, "WillowInput.ini") || !strcasecmp(base, "WillowGame.ini")) game_improvements(user);
+    pthread_mutex_unlock(&mx);
+}
 void android_main(struct android_app *app) {
     log_start(app->activity->externalDataPath);
     fprintf(stderr, "Borderlands 2 VR (Quest port, stage 1: no picture yet), game folder %s\n", GAME_DIR);
@@ -373,6 +388,7 @@ void android_main(struct android_app *app) {
     }
     quest_ini_defaults(getenv("BL2VR_USER_DIR"));
     game_improvements(getenv("BL2VR_USER_DIR"));
+    host_ini_written = ini_written;
     /* BL2VR_ONE_CPU=n (env.txt): every thread on core n only. A test for memory-order bugs:
      * on one core ARM gives the store order x86 code expects (x86 TSO) */
     if (getenv("BL2VR_ONE_CPU")) {

@@ -24,12 +24,12 @@ Taken on a Quest 2 (left eye).
 - **Windows calls:** Windows, Steam, XAudio2 and DirectInput calls go to small replacement layers in `host/`.
 - **Graphics:** Direct3D 11 runs on the Quest's Vulkan driver through DXVK (`dxvk/` holds the few files changed for Android and for tile-based GPUs).
 - **VR:** the game's own OpenVR use is translated to OpenXR (`host/shims_openvr.c`, `host/shims_ovr.c`, `host/xr_quest.c`). The game still does its own stereo rendering, motion controls and VR menus.
-- **Launcher:** an Android launcher (`launcher/`) checks for the game files, downloads them from Steam if you want, and holds the VR settings: render scale, upscaler, texture detail, sharpening, refresh rate and more. One "Reset to default settings" button puts back the settings the port is tested with.
+- **Boot screen:** a small Android screen (`launcher/`) shows the logo and starts the game. It only stops to ask for file access, or to say that your copy of the game is missing.
 
 ## Features
 
 - **Upscaler:** render at 75% and upscale to the full headset size (a Catmull-Rom render pass at almost no cost)
-- **Sharper textures:** texture detail Normal by default (Borderlands 2 VR's own VR setting is Low), with Low / Normal / High in the launcher, plus texture sharpening for the 75% render scale
+- **Sharper textures:** texture detail Normal (Borderlands 2 VR's own VR setting is Low), plus texture sharpening for the 75% render scale
 - **Faster scene rendering:** the game's main picture is stored in a smaller format, half the memory traffic every frame
 - **Compositor sharpening:** the headset's own sharpening, on top of the upscaler
 - **Two-handed guns:** hold left grip near the gun to use the game's own left-hand IK pose
@@ -38,7 +38,6 @@ Taken on a Quest 2 (left eye).
 - **Tighter HUD:** the HUD sits closer to the middle of your view
 - **No tunnel vision:** the game's comfort effect that blacks out the edges of the view (when moving, turning, aiming or driving) is off
 - **Menu pointer:** stays on the right hand (the other trigger no longer pulls it over)
-- **Launcher music:** the main menu theme, from your own game files
 
 These improvements are always on. Expect about 24-30 fps in a level on a Quest 2. The first launch takes longer; later launches reach the title menu in about 80 seconds. It's still a work in progress.
 
@@ -46,26 +45,22 @@ These improvements are always on. Expect about 24-30 fps in a level on a Quest 2
 
 1. Install the APK from the [Releases](../../releases) page (or SideQuest).
 2. Open the app once and allow file access. That creates `/sdcard/Borderlands2VR/` on the headset.
-3. **Either** download the game from Steam inside the launcher (Play page, "Download from Steam"):
-   - Sign in with your Steam account name and password and approve on your phone, or use a QR code.
-   - The password goes only to Steam's encrypted login and is never saved; only Steam's sign-in token stays on the headset.
-   - Your account must own Borderlands 2 VR. The download is about 10.8 GB over Wi-Fi.
-   - If it's interrupted, start it again to pick up where it left off. "Check and repair from Steam" fixes missing or damaged files later.
-4. **Or** copy these folders from `steamapps\common\Borderlands 2 VR` into `/sdcard/Borderlands2VR/`. You need about 10.8 GB free on the headset.
+3. Copy these folders from `steamapps\common\Borderlands 2 VR` on your PC into `/sdcard/Borderlands2VR/`. You need about 10.8 GB free on the headset.
    - `Binaries`
    - `Engine`
    - `Gearbox`
    - `WillowGame`
    - `DLC`
-5. Open the app again. The launcher says the game was found; press Launch Game.
+4. Open the app again: it shows the logo and starts the game.
+
+There is no settings screen. To change a setting, put a line such as `BL2VR_RES_SCALE=0.65` in `Android/data/com.bl2vrport.borderlands2vr/files/env.txt` (the names are in `files/launcher.txt`).
 
 ## Problems
 
-- **The two eyes look swapped or wrong, or the game is laggy:** press "Reset to default settings" in VR Settings. If it still happens, please send `log.txt` from `Android/data/com.bl2vrport.borderlands2vr/files` in an issue.
-- **The launcher closes by itself:** open it again. The Play page then says where the reason was saved: `Android/data/com.bl2vrport.borderlands2vr/files/launcher-crash.txt`. Please attach that file, and `steam-log.txt` from the same folder if you were downloading, to an issue on this page.
-- **The game is slow or blurry:** lower "Render scale" a little and keep the Upscaler on. Settings take effect the next time the game starts.
-- **Far floors shimmer:** set "Texture sharpening" to Off in VR Settings.
-- **The game stays black at start:** close it and start it again. The black start's log is kept as `log.old.txt` in the same folder; please attach it to an issue.
+- **The two eyes look swapped or wrong, or the game is laggy:** delete `env.txt` if you made one. If it still happens, please send `log.txt` from `Android/data/com.bl2vrport.borderlands2vr/files` in an issue.
+- **The game is slow:** add `BL2VR_RES_SCALE=0.65` to `env.txt`.
+- **Far floors shimmer:** add `BL2VR_LOD_BIAS=0` to `env.txt`.
+- **The game stays black at start:** close it and start it again. The black start's log is kept as `log.old.txt` (the one before that as `log.old2.txt`) in the same folder; please attach it to an issue.
 
 ## Building
 

@@ -132,7 +132,9 @@ public class BootActivity extends Activity {
 
     static boolean gameFound() {
         return new File(GAME_DIR + "/Binaries/Win64/Borderlands2VR.exe").isFile()
-            && new File(GAME_DIR + "/WillowGame/CookedPCConsole").isDirectory();
+            && new File(GAME_DIR + "/WillowGame/CookedPCConsole").isDirectory()
+            && new File(GAME_DIR + "/Engine").isDirectory()
+            && new File(GAME_DIR + "/Gearbox/Config/GearboxEngine.ini").isFile();   // missing: the game dies at start
     }
 
     /* GAME_DIR is made as soon as the app may write there, with a note saying what goes in it */
@@ -147,6 +149,7 @@ public class BootActivity extends Activity {
                  + "  " + GAME_DIR + "/Binaries/Win64/Borderlands2VR.exe\r\n"
                  + "  " + GAME_DIR + "/WillowGame/CookedPCConsole\r\n"
                  + "  " + GAME_DIR + "/Engine\r\n"
+                 + "  " + GAME_DIR + "/Gearbox\r\n"
                  + "  " + GAME_DIR + "/DLC (if you have it)\r\n\r\n"
                  + "Then open the app again: the game starts.\r\n";
         try (FileOutputStream o = new FileOutputStream(note)) { o.write(t.getBytes(StandardCharsets.UTF_8)); }
