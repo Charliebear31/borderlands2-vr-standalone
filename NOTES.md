@@ -714,3 +714,4 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   corners = the game's vr.HiddenAreaMask -> off. Laser changed hands with the natives locked -> the
   virtuals +0xcd0/+0xcd8 locked too. Quest 3 at scale 0.9 ran the title scene at ~40 fps -> scale and
   draw distance back to the Quest 2 values. None of these five checked in the headset yet.
+- Laser, third try: the input key handler 0x140c1a100 flips controller +0x844 bit 0x10000 on the other hand's trigger; wrapped (script_patch.c, build-gen.ps1 gen_158). Gun angle live: <files>/gun.txt (yaw degrees). Profile setting 115 read as 1 = Walk + Jump.

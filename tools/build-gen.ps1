@@ -73,6 +73,7 @@ for ($m = 0; $m -lt $Gen.Count; $m++) {
       $bn = [IO.Path]::GetFileNameWithoutExtension($s)
       if ($bn -eq 'gen_202' -or $bn -eq 'gen_213') { $w += ' -Df_140e223d0=bl2vr_hook_140e223d0' }
       if ($bn -eq 'gen_202') { $w += ' -Df_140ef9b10=bl2vr_hook_140ef9b10' }   # AWillowPawn::GetAimDirection
+      if ($bn -eq 'gen_158') { $w += ' -Df_140c1a100=bl2vr_hook_140c1a100' }   # input key handler (laser hand)
     }
     [void]$sb.AppendLine("  incl = -I$($Gen[$m] -replace '\\','/')$w")
   }

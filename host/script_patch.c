@@ -316,21 +316,29 @@ static void tunnel_vision_off(uint64_t ctl) {
     }
 }
 /* The laser still changed hands with the script natives locked (user 2026-12-26, Quest 3S): the
- * natives only call the controller's virtuals SetLaserToHand_Left (vtable +0xcd0) / _Right (+0xcd8),
- * and the game's own code calls those too. The other hand's virtual is answered by the chosen one. */
-static void laser_virtual_lock(uint64_t ctl) {
-    static int done;
-    if (done || !ctl) return;
-    const char *e = getenv("BL2VR_LASER_HAND");
-    if (e && !strcmp(e, "both")) { done = 1; return; }
-    uint64_t vt = M8(ctl), lf = vt ? M8(vt + 0xcd0) : 0, rf = vt ? M8(vt + 0xcd8) : 0;
-    if (!lf || !rf || lf == rf) return;
-    int left = e && !strcmp(e, "left");
-    GenFn keep = rt_find_fn(left ? lf : rf);
-    if (!keep) return;
-    rt_override(left ? rf : lf, keep);
-    done = 1;
-    host_log("laser: virtual %llx answered by %llx", (unsigned long long)(left ? rf : lf), (unsigned long long)(left ? lf : rf));
+ * input key handler (0x140c1a100) flips it itself. It keeps the hand in bit 0x10000 of the player
+ * controller's +0x844 (1 = right) and, when the other hand's trigger goes down (key names at
+ * 0x141dc5ee8 left, 0x141dc5f78 right), flips the bit and swallows the press. So for a trigger press
+ * the bit says that trigger's hand while the handler runs (nothing to flip), then the chosen hand.
+ * The two virtuals that set the bit (0x140d3af40 left, 0x140d3af80 right) are pointed at the chosen
+ * one in script_patches_start. BL2VR_LASER_HAND=right (default) | left | both (game's own). */
+void f_140c1a100(Cpu *restrict c);
+void bl2vr_hook_140c1a100(Cpu *restrict c) {
+    static int lock = -1;                                  /* -1 unread, 0 none, 1 right, 2 left */
+    if (lock < 0) { const char *e = getenv("BL2VR_LASER_HAND"); lock = e && !strcmp(e, "both") ? 0 : e && !strcmp(e, "left") ? 2 : 1; }
+    uint64_t ctl = 0, key = R8(0x88), engine = lock ? M8(0x141dc3f60ULL) : 0;
+    int32_t idx = (int32_t)R8(0x10);
+    if (engine && idx >= 0 && idx < (int32_t)M4(engine + 0x6b0)) {
+        uint64_t player = M8(M8(engine + 0x6a8) + 8ull * (uint32_t)idx);
+        ctl = player ? M8(player + 0x68) : 0;
+    }
+    if (ctl) {
+        uint32_t f = M4(ctl + 0x844) & ~0x10000u;
+        int right = key == M8(0x141dc5f78ULL) ? 1 : key == M8(0x141dc5ee8ULL) ? 0 : lock == 1;
+        M4(ctl + 0x844) = f | (right ? 0x10000u : 0);
+    }
+    f_140c1a100(c);
+    if (ctl) M4(ctl + 0x844) = (M4(ctl + 0x844) & ~0x10000u) | (lock == 1 ? 0x10000u : 0);
 }
 /* Movement controls are always "Walk + Jump" (user 2026-12-26: for everyone). The menu's choice is
  * the profile setting WPS_MotionControllerPreset (115, WillowGame.upk): 0 Teleport, 1 Walk + Jump,
@@ -374,7 +382,6 @@ static void movement_lock(Cpu *c, uint64_t ctl) {
 void f_141033fb0(Cpu *restrict c);
 void bl2vr_hook_141033fb0(Cpu *restrict c) {
     uint64_t ctl = R8(0x8);
-    laser_virtual_lock(ctl);
     f_141033fb0(c);
     tunnel_vision_off(ctl);
     uint64_t rax = R8(0x0);
@@ -396,7 +403,7 @@ static void hidden_area_off(void) {
 }
 
 void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
-    { uint64_t pawn = R8(0x8); if (pawn) { tunnel_vision_off(M8(pawn + 0xe28)); laser_virtual_lock(M8(pawn + 0xe28)); } }
+    { uint64_t pawn = R8(0x8); if (pawn) { tunnel_vision_off(M8(pawn + 0xe28)); } }
     static int state = -1;                                /* -1 unknown, 0 off, 1 installed */
     /* BL2VR_LEFT_ARM=1 is tests only: the placed hand looked broken (user 2026-12-10).
      * BL2VR_GUN_YAW (degrees, + = right, default 2, 0 = the game's own): the crosshair and the
@@ -408,7 +415,7 @@ void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
         const char *e = getenv("BL2VR_LEFT_ARM"); left_arm = e && *e == '1';
         const char *g = getenv("BL2VR_GUN_YAW");
         gun_yaw = (int32_t)((g ? (float)atof(g) : 2.f) * 65536.f / 360.f);
-        state = left_arm || gun_yaw ? 2 : 0;
+        state = 2;
     }
     if (state == 2) {
         uint64_t pawn = R8(0x8), mesh = pawn ? M8(pawn + 0x1558) : 0;
@@ -420,7 +427,23 @@ void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
         }
     }
     f_140f4fcc0(c);
-    if (state == 1 && gun_yaw && ctl_rhand) {
+    /* live tuning (tests): <files>/gun.txt "yaw" in degrees, read every second */
+    { static uint64_t next; uint64_t now = host_time_ns();
+      if (now >= next) {
+          next = now + 1000000000ull;
+          const char *dir = getenv("DXVK_LOG_PATH"); char path[512]; float v;
+          if (dir && snprintf(path, sizeof path, "%s/gun.txt", dir) < (int)sizeof path) {
+              FILE *f = fopen(path, "r");
+              if (f) {
+                  if (fscanf(f, "%f", &v) == 1 && (int32_t)(v * 65536.f / 360.f) != gun_yaw) {
+                      gun_yaw = (int32_t)(v * 65536.f / 360.f);
+                      host_log("arms: gun.txt yaw %.1f", (double)v);
+                  }
+                  fclose(f);
+              }
+          }
+      } }
+    if (state == 1 && ctl_rhand) {
         /* the update can return early and leave last frame's value: add only to a fresh one */
         static uint64_t who; static int32_t put;
         int32_t yaw = (int32_t)M4(ctl_rhand + 0xf8);
@@ -454,6 +477,13 @@ void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
 void script_patches_start(void) {
     int any = 0;
     laser_hand_lock();
+    {   const char *e = getenv("BL2VR_LASER_HAND");        /* the two virtuals; see bl2vr_hook_140c1a100 */
+        if (!(e && !strcmp(e, "both"))) {
+            int left = e && !strcmp(e, "left");
+            GenFn keep = rt_find_fn(left ? 0x140d3af40ULL : 0x140d3af80ULL);
+            if (keep) rt_override(left ? 0x140d3af80ULL : 0x140d3af40ULL, keep);
+            rt_override(0x140c1a100ULL, bl2vr_hook_140c1a100);
+        } }
     hidden_area_off();
     rt_override(0x141033fb0ULL, bl2vr_hook_141033fb0);
     rt_override(0x140ef9b10ULL, bl2vr_hook_140ef9b10);
