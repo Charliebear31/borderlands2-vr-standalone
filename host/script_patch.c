@@ -417,15 +417,15 @@ void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
     { uint64_t pawn = R8(0x8); if (pawn) { tunnel_vision_off(M8(pawn + 0xe28)); } }
     static int state = -1;                                /* -1 unknown, 0 off, 1 installed */
     /* BL2VR_LEFT_ARM=1 is tests only: the placed hand looked broken (user 2026-12-10).
-     * BL2VR_GUN_YAW (degrees, + = right, default 2, 0 = the game's own): the crosshair and the
-     * bullets sit about 2 degrees right of the gun's sights (user 2026-12-19), so the gun model
-     * (the VR right hand's BoneRotation yaw, rewritten by the update every frame) is turned to
-     * meet them. Aim is not touched. */
-    static int left_arm; static int32_t gun_yaw;
+     * BL2VR_AIM_YAW (degrees, + = right, default 0 = the game's own): moves the crosshair and the
+     * bullets, not the gun (user 2026-12-26: the crosshair sits right of every gun, and the gun
+     * must not move). The right wand's rotation (controller +0x23a0 pitch, yaw, roll) is turned
+     * after the arms are posed from it. */
+    static int left_arm; static int32_t aim_yaw;
     if (state < 0) {
         const char *e = getenv("BL2VR_LEFT_ARM"); left_arm = e && *e == '1';
-        const char *g = getenv("BL2VR_GUN_YAW");
-        gun_yaw = (int32_t)((g ? (float)atof(g) : 2.f) * 65536.f / 360.f);
+        const char *g = getenv("BL2VR_AIM_YAW");
+        aim_yaw = (int32_t)((g ? (float)atof(g) : 0.f) * 65536.f / 360.f);
         state = 2;
     }
     if (state == 2) {
@@ -434,38 +434,39 @@ void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
         GenFn g = fn ? rt_find_fn(fn) : 0;
         if (g) {
             find_ctl_orig = g; rt_override(fn, bl2vr_find_ctl); state = 1;
-            host_log("arms: VR hand controls hooked (FindSkelControl %llx, gun yaw %d, left arm %d)", (unsigned long long)fn, gun_yaw, left_arm);
+            host_log("arms: VR hand controls hooked (FindSkelControl %llx, aim yaw %d, left arm %d)", (unsigned long long)fn, aim_yaw, left_arm);
         }
     }
     f_140f4fcc0(c);
-    /* live tuning (tests): <files>/gun.txt "yaw" in degrees, read every second */
+    /* live tuning (tests): <files>/aim.txt "yaw" in degrees, read every second */
     { static uint64_t next; uint64_t now = host_time_ns();
       if (now >= next) {
           next = now + 1000000000ull;
           const char *dir = getenv("DXVK_LOG_PATH"); char path[512]; float v;
-          if (dir && snprintf(path, sizeof path, "%s/gun.txt", dir) < (int)sizeof path) {
+          if (dir && snprintf(path, sizeof path, "%s/aim.txt", dir) < (int)sizeof path) {
               FILE *f = fopen(path, "r");
               if (f) {
-                  if (fscanf(f, "%f", &v) == 1 && (int32_t)(v * 65536.f / 360.f) != gun_yaw) {
-                      gun_yaw = (int32_t)(v * 65536.f / 360.f);
-                      host_log("arms: gun.txt yaw %.1f", (double)v);
+                  if (fscanf(f, "%f", &v) == 1 && (int32_t)(v * 65536.f / 360.f) != aim_yaw) {
+                      aim_yaw = (int32_t)(v * 65536.f / 360.f);
+                      host_log("aim: aim.txt yaw %.1f", (double)v);
                   }
                   fclose(f);
               }
           }
       } }
-    if (state == 1 && ctl_rhand) {
-        /* The update can return early or leave the rotation alone, so the game's own value is kept:
-         * a value that is not ours is the game's. Adding only to fresh values meant a changed angle
-         * (gun.txt) never applied (user 2026-12-26: nothing moved). */
+    {
+        uint64_t pawn = R8(0x8), pc = pawn ? M8(pawn + 0x240) : 0;
+        /* a value that is not ours is the game's: never add twice */
         static uint64_t who; static int32_t base, put; static int said; static uint64_t next_log;
-        int32_t yaw = (int32_t)M4(ctl_rhand + 0xf8);
-        if (ctl_rhand != who || yaw != put) { who = ctl_rhand; base = yaw; }
-        put = base + gun_yaw; M4(ctl_rhand + 0xf8) = (uint32_t)put;
-        if (said < 30 && host_time_ns() >= next_log) {
-            said++; next_log = host_time_ns() + 5000000000ull;
-            host_log("arms: right hand control %llx flags %x strength %u, rotation %d %d %d (game's yaw %d)", (unsigned long long)ctl_rhand,
-                     M4(ctl_rhand + 0xd8), M4(ctl_rhand + 0x70), (int32_t)M4(ctl_rhand + 0xf4), put, (int32_t)M4(ctl_rhand + 0xfc), base);
+        if (pc && (aim_yaw || who == pc)) {
+            int32_t yaw = (int32_t)M4(pc + 0x23a4);
+            int fresh = pc != who || yaw != put;
+            if (fresh) { who = pc; base = yaw; }
+            put = base + aim_yaw; M4(pc + 0x23a4) = (uint32_t)put;
+            if (said < 20 && host_time_ns() >= next_log) {
+                said++; next_log = host_time_ns() + 5000000000ull;
+                host_log("aim: right wand yaw %d -> %d (rewritten by the game: %d)", base, put, fresh);
+            }
         }
     }
     /* tests: what the game itself does to the four VR arm controls (strength, e.g. during a jump) */
