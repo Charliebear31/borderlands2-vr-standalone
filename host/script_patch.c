@@ -337,13 +337,19 @@ void bl2vr_hook_140c1a100(Cpu *restrict c) {
     /* Only on a trigger press, and only for a controller whose class has the two laser virtuals:
      * the first version wrote the bit on every key for whatever actor the player had, and the game
      * crashed with a damaged heap (2026-12-26). */
-    int right = key == M8(0x141dc5ee8ULL), trigger = right || key == M8(0x141dc5f78ULL);   /* the log showed them swapped the other way round */
+    /* The handler's flip, read from its code: pointer right (bit set) and key 0x141dc5ee8 -> left and
+     * the press is swallowed; bit clear and key 0x141dc5f78 -> right, swallowed. The headset log
+     * showed 0x141dc5ee8 arriving for the PHYSICAL RIGHT trigger, so left alone the pointer went to
+     * the opposite controller. So while the handler runs the bit says the OTHER hand (nothing to
+     * flip, the press counts), and afterwards it says the hand that really pulled. */
+    int phys_right = key == M8(0x141dc5ee8ULL), trigger = phys_right || key == M8(0x141dc5f78ULL);
     uint64_t vt = ctl && trigger ? M8(ctl) : 0;
     if (!vt || M8(vt + 0xcd0) != 0x140d3af40ULL || M8(vt + 0xcd8) != 0x140d3af80ULL) { f_140c1a100(c); return; }
-    M4(ctl + 0x844) = (M4(ctl + 0x844) & ~0x10000u) | (right ? 0x10000u : 0);
-    { static int said; if (said < 40) { said++; host_log("laser: %s trigger, pointer %s", right ? "right" : "left", lock == 1 || (!lock && right) ? "right" : "left"); } }
+    M4(ctl + 0x844) = (M4(ctl + 0x844) & ~0x10000u) | (phys_right ? 0 : 0x10000u);
     f_140c1a100(c);
-    if (lock) M4(ctl + 0x844) = (M4(ctl + 0x844) & ~0x10000u) | (lock == 1 ? 0x10000u : 0);
+    int to_right = lock ? lock == 1 : phys_right;
+    M4(ctl + 0x844) = (M4(ctl + 0x844) & ~0x10000u) | (to_right ? 0x10000u : 0);
+    { static int said; if (said < 40) { said++; host_log("laser: %s trigger, pointer %s", phys_right ? "right" : "left", to_right ? "right" : "left"); } }
 }
 /* Movement controls are always "Walk + Jump" (user 2026-12-26: for everyone). The menu's choice is
  * the profile setting WPS_MotionControllerPreset (115, WillowGame.upk): 0 Teleport, 1 Walk + Jump,
