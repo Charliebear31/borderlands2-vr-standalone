@@ -60,6 +60,8 @@ $man = "$dir\AndroidManifest.xml"
   <application android:label="Borderlands 2 VR Standalone" android:icon="@mipmap/ic_launcher" android:hasCode="true" android:requestLegacyExternalStorage="true"
       android:extractNativeLibs="true" android:allowNativeHeapPointerTagging="false" android:largeHeap="true">
     <meta-data android:name="com.oculus.supportedDevices" android:value="quest2|questpro|quest3|quest3s" />
+    <!-- Quest 3 / 3S only: one GPU level more for one CPU level less (the game is GPU-bound) -->
+    <meta-data android:name="com.oculus.trade_cpu_for_gpu_amount" android:value="1" />
     <!--SPLASH-->
     <!-- the boot screen (BootActivity.java): a flat window in Quest Home with the logo; it starts the game by itself -->
     <activity android:name="com.bl2vrport.borderlands2vr.BootActivity" android:exported="true"

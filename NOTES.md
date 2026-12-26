@@ -702,3 +702,10 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   translation/rotation, never control strength, so nothing there switches the left arm.
 - Meta docs: Quest 2 has no CPU/GPU level trading (Quest 3 only); GPU 5 needs dynamic resolution;
   the host already asks for BOOST. No free clock headroom.
+## 2026-12-26 Quest 3S (user's new headset)
+- Cores are 0-5 (2 x 2.05 GHz, 4 x 2.36 GHz). pin_threads assumed Quest 2's 4-7: core 7 does not
+  exist, so every thread but RenderingThread was confined to cores 4 and 5. Now no pinning under 8
+  cores. Same for Quest 3 users of the released APKs.
+- Quest 3 / 3S profile (BootActivity): render scale 0.9, outline 1.7, texture High, anisotropy 8,
+  draw distance 1.0, texture pool 320; manifest trade_cpu_for_gpu_amount=1. Not yet measured.
+- To check: fov of the runtime's views against the hardcoded Quest 2 eye FOV (shims_ovr.c).

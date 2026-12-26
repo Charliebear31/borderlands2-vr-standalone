@@ -278,6 +278,9 @@ static void game_improvements(const char *user) {
 #include <sys/syscall.h>
 static void *pin_threads(void *arg) {
     (void)arg;
+    /* Quest 2 / Pro only. Quest 3 / 3S have cores 0-5: there is no core 7, so everything except
+     * RenderingThread was being squeezed onto cores 4 and 5. Leave those to the scheduler. */
+    if (sysconf(_SC_NPROCESSORS_CONF) < 8) { fprintf(stderr, "cpu: %ld cores, threads not pinned\n", sysconf(_SC_NPROCESSORS_CONF)); return 0; }
     cpu_set_t fast, rest; CPU_ZERO(&fast); CPU_ZERO(&rest);
     CPU_SET(7, &fast); CPU_SET(4, &rest); CPU_SET(5, &rest); CPU_SET(6, &rest);
     static int done[65536 / 8 * 8];          /* tid -> 1 rest, 2 fast (tids below 65536 only checked as a hint) */
