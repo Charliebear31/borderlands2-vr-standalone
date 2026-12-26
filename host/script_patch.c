@@ -319,7 +319,7 @@ static void tunnel_vision_off(uint64_t ctl) {
 /* The laser still changed hands with the script natives locked (user 2026-12-26, Quest 3S): the
  * input key handler (0x140c1a100) flips it itself. It keeps the hand in bit 0x10000 of the player
  * controller's +0x844 (1 = right) and, when the other hand's trigger goes down (key names at
- * 0x141dc5ee8 left, 0x141dc5f78 right), flips the bit and swallows the press. So for a trigger press
+ * 0x141dc5ee8 right, 0x141dc5f78 left), flips the bit and swallows the press. So for a trigger press
  * the bit says that trigger's hand while the handler runs (nothing to flip), then the chosen hand.
  * The two virtuals that set the bit (0x140d3af40 left, 0x140d3af80 right) are pointed at the chosen
  * one in script_patches_start. By default the bit keeps the pulled trigger's side, so the pointer
@@ -337,7 +337,7 @@ void bl2vr_hook_140c1a100(Cpu *restrict c) {
     /* Only on a trigger press, and only for a controller whose class has the two laser virtuals:
      * the first version wrote the bit on every key for whatever actor the player had, and the game
      * crashed with a damaged heap (2026-12-26). */
-    int right = key == M8(0x141dc5f78ULL), trigger = right || key == M8(0x141dc5ee8ULL);
+    int right = key == M8(0x141dc5ee8ULL), trigger = right || key == M8(0x141dc5f78ULL);   /* the log showed them swapped the other way round */
     uint64_t vt = ctl && trigger ? M8(ctl) : 0;
     if (!vt || M8(vt + 0xcd0) != 0x140d3af40ULL || M8(vt + 0xcd8) != 0x140d3af80ULL) { f_140c1a100(c); return; }
     M4(ctl + 0x844) = (M4(ctl + 0x844) & ~0x10000u) | (right ? 0x10000u : 0);
