@@ -161,7 +161,9 @@ static void two_hand(float q[4]) {                       /* q: the right hand's 
     float r[4]; qmul(a, q, r);
     for (int i = 0; i < 4; i++) q[i] = r[i];
 }
+static unsigned tracking_reads;
 static void fill_tracking(uint64_t ts, double t) {
+    tracking_reads++;
     memset(GP(ts), 0, 0x138);
     if ((!rc_done || g_vr_recenter) && g_vr.connected[0]) { g_vr_recenter = 0; recenter(); }
     float hq[4], hp[3] = { g_vr.pose[0][3], g_vr.pose[0][7], g_vr.pose[0][11] };
@@ -646,6 +648,20 @@ SO(ovr_SubmitFrame) {
     { static uint32_t seen[16]; static int nseen;          /* each new mix of layer types, once */
       int k = 0; while (k < nseen && seen[k] != types) k++;
       if (k == nseen && nseen < 16) { seen[nseen++] = types; host_log("ovr_SubmitFrame: %u layers, types mask %x (eye layer %s, %d quads)", n, types, lay ? "yes" : "no", nq); } }
+    /* loading screens stuck to the face (user 2026-12-26): once a second, what the game did for
+     * this stretch of frames - tracking reads per frame, the render pose's yaw and the head's */
+    if (lay) {
+        static double next; static unsigned frames, reads0;
+        double t = now_s(); frames++;
+        if (t >= next) {
+            next = t + 1.0;
+            float rq[4], rp[3], hq[4];
+            get_pose_standing(lay + 88, rq, rp); head_quat(hq);
+            host_log("ovr: submit: %u frames, %u tracking reads, render q %.2f %.2f %.2f %.2f, head q %.2f %.2f %.2f %.2f, %u layers",
+                     frames, tracking_reads - reads0, rq[0], rq[1], rq[2], rq[3], hq[0], hq[1], hq[2], hq[3], n);
+            frames = 0; reads0 = tracking_reads;
+        }
+    }
     if (!frame_open) frame_open = xr_frame_begin();
     if (lay) {
         for (int e = 0; e < 2; e++) {

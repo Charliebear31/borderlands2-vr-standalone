@@ -332,13 +332,15 @@ void bl2vr_hook_140c1a100(Cpu *restrict c) {
         uint64_t player = M8(M8(engine + 0x6a8) + 8ull * (uint32_t)idx);
         ctl = player ? M8(player + 0x68) : 0;
     }
-    if (ctl) {
-        uint32_t f = M4(ctl + 0x844) & ~0x10000u;
-        int right = key == M8(0x141dc5f78ULL) ? 1 : key == M8(0x141dc5ee8ULL) ? 0 : lock == 1;
-        M4(ctl + 0x844) = f | (right ? 0x10000u : 0);
-    }
+    /* Only on a trigger press, and only for a controller whose class has the two laser virtuals:
+     * the first version wrote the bit on every key for whatever actor the player had, and the game
+     * crashed with a damaged heap (2026-12-26). */
+    int right = key == M8(0x141dc5f78ULL), trigger = right || key == M8(0x141dc5ee8ULL);
+    uint64_t vt = ctl && trigger ? M8(ctl) : 0;
+    if (!vt || M8(vt + 0xcd0) != 0x140d3af40ULL || M8(vt + 0xcd8) != 0x140d3af80ULL) { f_140c1a100(c); return; }
+    M4(ctl + 0x844) = (M4(ctl + 0x844) & ~0x10000u) | (right ? 0x10000u : 0);
     f_140c1a100(c);
-    if (ctl) M4(ctl + 0x844) = (M4(ctl + 0x844) & ~0x10000u) | (lock == 1 ? 0x10000u : 0);
+    M4(ctl + 0x844) = (M4(ctl + 0x844) & ~0x10000u) | (lock == 1 ? 0x10000u : 0);
 }
 /* Movement controls are always "Walk + Jump" (user 2026-12-26: for everyone). The menu's choice is
  * the profile setting WPS_MotionControllerPreset (115, WillowGame.upk): 0 Teleport, 1 Walk + Jump,
