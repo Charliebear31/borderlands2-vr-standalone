@@ -715,3 +715,5 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   virtuals +0xcd0/+0xcd8 locked too. Quest 3 at scale 0.9 ran the title scene at ~40 fps -> scale and
   draw distance back to the Quest 2 values. None of these five checked in the headset yet.
 - Laser, third try: the input key handler 0x140c1a100 flips controller +0x844 bit 0x10000 on the other hand's trigger; wrapped (script_patch.c, build-gen.ps1 gen_158). Gun angle live: <files>/gun.txt (yaw degrees). Profile setting 115 read as 1 = Walk + Jump.
+
+- 2026-12-26 crosshair (still open; user: move the crosshair, never the gun): right-wand BoneRotation yaw (gun.txt) is not wanted; controller +0x23a4 is a zero grip offset, not the aim (aim.txt -25: nothing moved; default 0). Measured in eye shots: crosshair ~25 px right, ~22 up of the front sight. Next: find the reticle placement (pawn tick 0x140f67b70: 0x140f62100 -> obj+0xa00 vtable 0x2d0(pawn); weapons pawn+0x5d0/0x5d8 vtable 0xa90; or find pawn->Reticle at runtime).
