@@ -414,7 +414,8 @@ static void hidden_area_off(void) {
 }
 
 void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
-    { uint64_t pawn = R8(0x8); if (pawn) { tunnel_vision_off(M8(pawn + 0xe28)); } }
+    const uint64_t self = R8(0x8);                         /* the pawn: the call below reuses the register */
+    if (self) tunnel_vision_off(M8(self + 0xe28));
     static int state = -1;                                /* -1 unknown, 0 off, 1 installed */
     /* BL2VR_LEFT_ARM=1 is tests only: the placed hand looked broken (user 2026-12-10).
      * BL2VR_AIM_YAW (degrees, + = right, default 0 = the game's own): moves the crosshair and the
@@ -455,7 +456,7 @@ void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
           }
       } }
     {
-        uint64_t pawn = R8(0x8), pc = pawn ? M8(pawn + 0x240) : 0;
+        uint64_t pc = self ? M8(self + 0x240) : 0;
         /* a value that is not ours is the game's: never add twice */
         static uint64_t who; static int32_t base, put; static int said; static uint64_t next_log;
         if (pc && (aim_yaw || who == pc)) {
