@@ -413,20 +413,51 @@ static void hidden_area_off(void) {
     host_log("lens mask: vr.HiddenAreaMask off");
 }
 
+/* The crosshair sits right of every gun (user 2026-12-26: move the crosshair, never the gun).
+ * It is its own actor (Protea_3DReticle, vtable 14199ce80; its update, slot 0x3e8 = 0x1410719e0,
+ * traces along the wand's rotation: component +0x238 pitch, +0x23c yaw; the owner pawn is at
+ * +0x260 and its wand components at +0x18c8 / +0x18d0). So the wands are turned only while the
+ * crosshair places itself, then put back: the gun and the hands never see it.
+ * BL2VR_RETICLE_YAW / _PITCH or <files>/aim.txt "yaw pitch" (degrees, + = right / up). */
+void f_1410719e0(Cpu *restrict c);
+static void bl2vr_reticle(Cpu *restrict c) {
+    static float ya, pa; static int init, said; static uint64_t next;
+    if (!init) { const char *e = getenv("BL2VR_RETICLE_YAW"); ya = e ? (float)atof(e) : -2.f; e = getenv("BL2VR_RETICLE_PITCH"); pa = e ? (float)atof(e) : 0.f; init = 1; }
+    uint64_t now = host_time_ns();
+    if (now >= next) {
+        next = now + 1000000000ull;
+        const char *dir = getenv("DXVK_LOG_PATH"); char path[512]; float v, w;
+        if (dir && snprintf(path, sizeof path, "%s/aim.txt", dir) < (int)sizeof path) {
+            FILE *f = fopen(path, "r");
+            if (f) {
+                int n = fscanf(f, "%f %f", &v, &w);
+                if (n >= 1 && (v != ya || (n == 2 && w != pa))) { ya = v; if (n == 2) pa = w; host_log("aim: crosshair yaw %.1f pitch %.1f", (double)ya, (double)pa); }
+                fclose(f);
+            }
+        }
+    }
+    const uint64_t self = R8(0x8), pawn = self ? M8(self + 0x260) : 0;
+    uint64_t wand[2] = { 0, 0 }; uint32_t pitch[2], yaw[2];
+    for (int i = 0; i < 2 && pawn; i++) {
+        wand[i] = M8(pawn + 0x18c8 + 8ull * i);
+        if (!wand[i]) continue;
+        pitch[i] = M4(wand[i] + 0x238); yaw[i] = M4(wand[i] + 0x23c);
+        M4(wand[i] + 0x238) = pitch[i] + (uint32_t)(int32_t)(pa * 65536.f / 360.f);
+        M4(wand[i] + 0x23c) = yaw[i] + (uint32_t)(int32_t)(ya * 65536.f / 360.f);
+    }
+    if (said < 4) { said++; host_log("aim: crosshair update, pawn %llx wands %llx %llx yaw %d %d", (unsigned long long)pawn,
+        (unsigned long long)wand[0], (unsigned long long)wand[1], wand[0] ? (int32_t)yaw[0] : 0, wand[1] ? (int32_t)yaw[1] : 0); }
+    f_1410719e0(c);
+    for (int i = 0; i < 2; i++) if (wand[i]) { M4(wand[i] + 0x238) = pitch[i]; M4(wand[i] + 0x23c) = yaw[i]; }
+}
+
 void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
     const uint64_t self = R8(0x8);                         /* the pawn: the call below reuses the register */
     if (self) tunnel_vision_off(M8(self + 0xe28));
     static int state = -1;                                /* -1 unknown, 0 off, 1 installed */
-    /* BL2VR_LEFT_ARM=1 is tests only: the placed hand looked broken (user 2026-12-10).
-     * BL2VR_AIM_YAW (degrees, + = right, default 0 = the game's own): moves the crosshair and the
-     * bullets, not the gun (user 2026-12-26: the crosshair sits right of every gun, and the gun
-     * must not move). The right wand's rotation (controller +0x23a0 pitch, yaw, roll) is turned
-     * after the arms are posed from it. */
-    static int left_arm; static int32_t aim_yaw;
+    static int left_arm;   /* BL2VR_LEFT_ARM=1 is tests only: the placed hand looked broken (user 2026-12-10) */
     if (state < 0) {
         const char *e = getenv("BL2VR_LEFT_ARM"); left_arm = e && *e == '1';
-        const char *g = getenv("BL2VR_AIM_YAW");
-        aim_yaw = (int32_t)((g ? (float)atof(g) : 0.f) * 65536.f / 360.f);
         state = 2;
     }
     if (state == 2) {
@@ -435,41 +466,10 @@ void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
         GenFn g = fn ? rt_find_fn(fn) : 0;
         if (g) {
             find_ctl_orig = g; rt_override(fn, bl2vr_find_ctl); state = 1;
-            host_log("arms: VR hand controls hooked (FindSkelControl %llx, aim yaw %d, left arm %d)", (unsigned long long)fn, aim_yaw, left_arm);
+            host_log("arms: VR hand controls hooked (FindSkelControl %llx, left arm %d)", (unsigned long long)fn, left_arm);
         }
     }
     f_140f4fcc0(c);
-    /* live tuning (tests): <files>/aim.txt "yaw" in degrees, read every second */
-    { static uint64_t next; uint64_t now = host_time_ns();
-      if (now >= next) {
-          next = now + 1000000000ull;
-          const char *dir = getenv("DXVK_LOG_PATH"); char path[512]; float v;
-          if (dir && snprintf(path, sizeof path, "%s/aim.txt", dir) < (int)sizeof path) {
-              FILE *f = fopen(path, "r");
-              if (f) {
-                  if (fscanf(f, "%f", &v) == 1 && (int32_t)(v * 65536.f / 360.f) != aim_yaw) {
-                      aim_yaw = (int32_t)(v * 65536.f / 360.f);
-                      host_log("aim: aim.txt yaw %.1f", (double)v);
-                  }
-                  fclose(f);
-              }
-          }
-      } }
-    {
-        uint64_t pc = self ? M8(self + 0x240) : 0;
-        /* a value that is not ours is the game's: never add twice */
-        static uint64_t who; static int32_t base, put; static int said; static uint64_t next_log;
-        if (pc && (aim_yaw || who == pc)) {
-            int32_t yaw = (int32_t)M4(pc + 0x23a4);
-            int fresh = pc != who || yaw != put;
-            if (fresh) { who = pc; base = yaw; }
-            put = base + aim_yaw; M4(pc + 0x23a4) = (uint32_t)put;
-            if (said < 20 && host_time_ns() >= next_log) {
-                said++; next_log = host_time_ns() + 5000000000ull;
-                host_log("aim: right wand yaw %d -> %d (rewritten by the game: %d)", base, put, fresh);
-            }
-        }
-    }
     /* tests: what the game itself does to the four VR arm controls (strength, e.g. during a jump) */
     if (state == 1 && left_arm) {
         static float last[4] = { -1, -1, -1, -1 }; static int lines;
@@ -509,6 +509,7 @@ void script_patches_start(void) {
     rt_override(0x141033fb0ULL, bl2vr_hook_141033fb0);
     rt_override(0x140ef9b10ULL, bl2vr_hook_140ef9b10);
     rt_override(0x141041b20ULL, bl2vr_hook_141041b20);
+    rt_override(0x1410719e0ULL, bl2vr_reticle);
     rt_override(0x140f4fcc0ULL, bl2vr_hook_140f4fcc0);
     for (int k = 0; k < NPATCH; k++) {
         ScriptPatch *p = &patches[k];
