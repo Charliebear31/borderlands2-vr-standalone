@@ -332,12 +332,54 @@ static void laser_virtual_lock(uint64_t ctl) {
     done = 1;
     host_log("laser: virtual %llx answered by %llx", (unsigned long long)(left ? rf : lf), (unsigned long long)(left ? lf : rf));
 }
+/* Movement controls are always "Walk + Jump" (user 2026-12-26: for everyone). The menu's choice is
+ * the profile setting WPS_MotionControllerPreset (115, WillowGame.upk): 0 Teleport, 1 Walk + Jump,
+ * 2 Walk + Teleport (GD_Input.INT's order of the InputRemapping_PSVR_* presets). The profile object
+ * answers it through GetProfileSettingValueId (virtual +0x2c8, (this, id, int *out, ...)), so that
+ * is overridden. The profile is found the way SetTunnelVisionFromProfile finds it: ProcessEvent
+ * (controller virtual +0x218) of the function named at 0x141de28c8 (FindFunction 0x140102560).
+ * BL2VR_MOVEMENT=keep leaves the player's choice; a number forces that preset instead of 1. */
+static GenFn get_setting_orig;
+static uint32_t movement_preset = 1;
+static void bl2vr_get_setting(Cpu *restrict c) {
+    uint32_t id = (uint32_t)R8(0x10);
+    uint64_t out = R8(0x80);
+    get_setting_orig(c);
+    if (id == 115 && out && (uint32_t)R8(0x0)) {
+        static int said;
+        if (M4(out) != movement_preset && said < 4) { said++; host_log("movement: profile preset %u read as %u", M4(out), movement_preset); }
+        M4(out) = movement_preset;
+    }
+}
+static void movement_lock(Cpu *c, uint64_t ctl) {
+    static int done;
+    static uint64_t parms[4];
+    if (done || !ctl) return;
+    const char *e = getenv("BL2VR_MOVEMENT");
+    if (e && !strcmp(e, "keep")) { done = 1; return; }
+    if (e && *e) movement_preset = (uint32_t)atoi(e);
+    uint64_t func = guest_call(c, 0x140102560ULL, 3, ctl, M8(0x141de28c8ULL), (uint64_t)0);
+    if (!func) return;
+    parms[0] = 0;
+    guest_call(c, M8(M8(ctl) + 0x218), 4, ctl, func, GA(parms), (uint64_t)0);
+    uint64_t prof = parms[0];
+    if (!prof) return;
+    uint64_t fn = M8(M8(prof) + 0x2c8);
+    get_setting_orig = rt_find_fn(fn);
+    if (!get_setting_orig) return;
+    rt_override(fn, bl2vr_get_setting);
+    done = 1;
+    host_log("movement: preset locked to %u (profile getter %llx)", movement_preset, (unsigned long long)fn);
+}
 void f_141033fb0(Cpu *restrict c);
 void bl2vr_hook_141033fb0(Cpu *restrict c) {
     uint64_t ctl = R8(0x8);
     laser_virtual_lock(ctl);
     f_141033fb0(c);
     tunnel_vision_off(ctl);
+    uint64_t rax = R8(0x0);
+    movement_lock(c, ctl);
+    R8(0x0) = rax;
 }
 
 /* The game blacks out the corners of each eye to save drawing (UE4's hidden area mask, cvar
