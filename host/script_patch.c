@@ -125,12 +125,13 @@ static void *patch_thread(void *a) {
  * pointer there). The game moves its laser with the natives WillowPlayerController.SetLaserToHand_Left
  * / _Right, registered from the table at 0x141c5d0a0 ({name, function} pairs: _Right at +0x00 ->
  * 0x14102fb90, _Left at +0x10 -> 0x14102fb50). Before the game starts, the other hand's entry is
- * pointed at the chosen hand's function. BL2VR_LASER_HAND=right (default) | left | both (game's own). */
+ * pointed at the chosen hand's function. Only with BL2VR_LASER_HAND=right or left; by default the
+ * pointer goes to whichever controller's trigger was pulled (user 2026-12-26). */
 static void laser_hand_lock(void) {
     const char *e = getenv("BL2VR_LASER_HAND");
     const uint64_t right_fn = 0x14102fb90ULL, left_fn = 0x14102fb50ULL;
     const uint64_t right_slot = 0x141c5d0a8ULL, left_slot = 0x141c5d0b8ULL;
-    if (e && !strcmp(e, "both")) { host_log("laser: follows the last trigger (game's own)"); return; }
+    if (!e || (strcmp(e, "right") && strcmp(e, "left"))) { host_log("laser: follows the last trigger pulled"); return; }
     if (M8(right_slot) != right_fn || M8(left_slot) != left_fn) {
         host_log("laser: native table not as expected (%llx %llx), pointer hand not locked",
                  (unsigned long long)M8(right_slot), (unsigned long long)M8(left_slot));
@@ -321,12 +322,13 @@ static void tunnel_vision_off(uint64_t ctl) {
  * 0x141dc5ee8 left, 0x141dc5f78 right), flips the bit and swallows the press. So for a trigger press
  * the bit says that trigger's hand while the handler runs (nothing to flip), then the chosen hand.
  * The two virtuals that set the bit (0x140d3af40 left, 0x140d3af80 right) are pointed at the chosen
- * one in script_patches_start. BL2VR_LASER_HAND=right (default) | left | both (game's own). */
+ * one in script_patches_start. By default the bit keeps the pulled trigger's side, so the pointer
+ * moves to that controller and the press still counts; BL2VR_LASER_HAND=right|left locks it. */
 void f_140c1a100(Cpu *restrict c);
 void bl2vr_hook_140c1a100(Cpu *restrict c) {
     static int lock = -1;                                  /* -1 unread, 0 none, 1 right, 2 left */
-    if (lock < 0) { const char *e = getenv("BL2VR_LASER_HAND"); lock = e && !strcmp(e, "both") ? 0 : e && !strcmp(e, "left") ? 2 : 1; }
-    uint64_t ctl = 0, key = R8(0x88), engine = lock ? M8(0x141dc3f60ULL) : 0;
+    if (lock < 0) { const char *e = getenv("BL2VR_LASER_HAND"); lock = e && !strcmp(e, "right") ? 1 : e && !strcmp(e, "left") ? 2 : 0; }
+    uint64_t ctl = 0, key = R8(0x88), engine = M8(0x141dc3f60ULL);
     int32_t idx = (int32_t)R8(0x10);
     if (engine && idx >= 0 && idx < (int32_t)M4(engine + 0x6b0)) {
         uint64_t player = M8(M8(engine + 0x6a8) + 8ull * (uint32_t)idx);
@@ -339,8 +341,9 @@ void bl2vr_hook_140c1a100(Cpu *restrict c) {
     uint64_t vt = ctl && trigger ? M8(ctl) : 0;
     if (!vt || M8(vt + 0xcd0) != 0x140d3af40ULL || M8(vt + 0xcd8) != 0x140d3af80ULL) { f_140c1a100(c); return; }
     M4(ctl + 0x844) = (M4(ctl + 0x844) & ~0x10000u) | (right ? 0x10000u : 0);
+    { static int said; if (said < 40) { said++; host_log("laser: %s trigger, pointer %s", right ? "right" : "left", lock == 1 || (!lock && right) ? "right" : "left"); } }
     f_140c1a100(c);
-    M4(ctl + 0x844) = (M4(ctl + 0x844) & ~0x10000u) | (lock == 1 ? 0x10000u : 0);
+    if (lock) M4(ctl + 0x844) = (M4(ctl + 0x844) & ~0x10000u) | (lock == 1 ? 0x10000u : 0);
 }
 /* Movement controls are always "Walk + Jump" (user 2026-12-26: for everyone). The menu's choice is
  * the profile setting WPS_MotionControllerPreset (115, WillowGame.upk): 0 Teleport, 1 Walk + Jump,
@@ -480,12 +483,12 @@ void script_patches_start(void) {
     int any = 0;
     laser_hand_lock();
     {   const char *e = getenv("BL2VR_LASER_HAND");        /* the two virtuals; see bl2vr_hook_140c1a100 */
-        if (!(e && !strcmp(e, "both"))) {
-            int left = e && !strcmp(e, "left");
+        if (e && (!strcmp(e, "right") || !strcmp(e, "left"))) {
+            int left = !strcmp(e, "left");
             GenFn keep = rt_find_fn(left ? 0x140d3af40ULL : 0x140d3af80ULL);
             if (keep) rt_override(left ? 0x140d3af80ULL : 0x140d3af40ULL, keep);
-            rt_override(0x140c1a100ULL, bl2vr_hook_140c1a100);
-        } }
+        }
+        rt_override(0x140c1a100ULL, bl2vr_hook_140c1a100); }
     hidden_area_off();
     rt_override(0x141033fb0ULL, bl2vr_hook_141033fb0);
     rt_override(0x140ef9b10ULL, bl2vr_hook_140ef9b10);
