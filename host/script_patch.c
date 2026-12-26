@@ -455,10 +455,18 @@ void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
           }
       } }
     if (state == 1 && ctl_rhand) {
-        /* the update can return early and leave last frame's value: add only to a fresh one */
-        static uint64_t who; static int32_t put;
+        /* The update can return early or leave the rotation alone, so the game's own value is kept:
+         * a value that is not ours is the game's. Adding only to fresh values meant a changed angle
+         * (gun.txt) never applied (user 2026-12-26: nothing moved). */
+        static uint64_t who; static int32_t base, put; static int said; static uint64_t next_log;
         int32_t yaw = (int32_t)M4(ctl_rhand + 0xf8);
-        if (ctl_rhand != who || yaw != put) { who = ctl_rhand; put = yaw + gun_yaw; M4(ctl_rhand + 0xf8) = (uint32_t)put; }
+        if (ctl_rhand != who || yaw != put) { who = ctl_rhand; base = yaw; }
+        put = base + gun_yaw; M4(ctl_rhand + 0xf8) = (uint32_t)put;
+        if (said < 30 && host_time_ns() >= next_log) {
+            said++; next_log = host_time_ns() + 5000000000ull;
+            host_log("arms: right hand control %llx flags %x strength %u, rotation %d %d %d (game's yaw %d)", (unsigned long long)ctl_rhand,
+                     M4(ctl_rhand + 0xd8), M4(ctl_rhand + 0x70), (int32_t)M4(ctl_rhand + 0xf4), put, (int32_t)M4(ctl_rhand + 0xfc), base);
+        }
     }
     /* tests: what the game itself does to the four VR arm controls (strength, e.g. during a jump) */
     if (state == 1 && left_arm) {
