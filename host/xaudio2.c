@@ -40,6 +40,9 @@ static uint32_t ring_fill(void) { return ring_w - ring_r; }
 /* set by xr_quest.c while the XR session is stopped (the player left to the home menu or took the
  * headset off): the game goes on running behind it and was still heard */
 volatile int g_audio_muted;
+/* set by xr_quest.c when the session is focused: a stream opened while the app was hidden (headset
+ * asleep) is muted by the system (dumpsys audio: mutedState:appOps) and stays muted, so open anew */
+volatile int g_audio_reopen;
 #if defined(__ANDROID__)
 static AAudioStream *astream;
 static volatile uint64_t a_calls, a_frames, a_short;
@@ -206,6 +209,14 @@ static void *mixer(void *arg) {
     float mix[PASS_FRAMES * OUT_CH];
     uint64_t next = host_time_ns();
     for (;;) {
+#if defined(__ANDROID__)
+        if (g_audio_reopen) {
+            g_audio_reopen = 0;
+            if (astream) { AAudioStream_requestStop(astream); AAudioStream_close(astream); astream = 0; }
+            out_live = out_open();
+            static int said; if (said++ < 10) host_log("xaudio2: output reopened for the focused session (%d)", out_live);
+        }
+#endif
         /* pacing: keep about 40 ms queued in the ring, or follow the clock without output */
         if (out_live) {
             uint64_t t0 = host_time_ns();
@@ -218,7 +229,7 @@ static void *mixer(void *arg) {
                      * VR session is focused): open a new stream, at most every 2 s */
                     static uint64_t last_reopen; static int reopens;
                     if (said++ < 5) host_log("xaudio2: output stalled (AAudio state %d, %llu callbacks)", astream ? (int)AAudioStream_getState(astream) : -1, (unsigned long long)a_calls);
-                    if (host_time_ns() - last_reopen > 2000000000ull) {
+                    if (!g_audio_muted && host_time_ns() - last_reopen > 2000000000ull) {   /* not while asleep */
                         last_reopen = host_time_ns();
                         if (astream) { AAudioStream_requestStop(astream); AAudioStream_close(astream); astream = 0; }
                         out_live = out_open();

@@ -183,14 +183,12 @@ public class BootActivity extends Activity {
         for (String k : new String[] { "BL2VR_SPRINT", "BL2VR_HUD_TIGHT", "BL2VR_EXACT_AIM", "BL2VR_TWO_HAND", "BL2VR_SKIP_MOVIES" }) s.put(k, "1");
         s.put("BL2VR_HUD_SCALE", "1.00");
         // Quest 3 / 3S: a much faster GPU (and one level more of it through the manifest's
-        // trade_cpu_for_gpu_amount), so a bigger picture and the game's better textures.
+        // trade_cpu_for_gpu_amount), so the game's better textures. Render scale and draw distance stay
+        // as on Quest 2: at 0.9 and 1.0 a Quest 3S ran the 3D title scene at about 40 fps (2026-12-26).
         String d = Build.DEVICE == null ? "" : Build.DEVICE.toLowerCase();
         if (d.contains("eureka") || d.contains("panther")) {
-            s.put("BL2VR_RES_SCALE", "0.9");
-            s.put("BL2VR_OUTLINE", "1.7");
             s.put("ini [SystemSettings] TextureQuality", "0");
             s.put("ini [SystemSettings] MaxAnisotropy", "8");
-            s.put("ini [SystemSettings] MaxDrawDistanceScale", "1.0");
             s.put("ini [TextureStreaming] PoolSize", "320");
         }
         return s;

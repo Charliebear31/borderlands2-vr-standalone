@@ -560,9 +560,10 @@ static void poll_events(void) {
             { static int fresh;
               if (xstate == XR_SESSION_STATE_READY) fresh = 1;
               else if (xstate == XR_SESSION_STATE_FOCUSED && fresh) { fresh = 0; g_vr_recenter = 1; } }
-            { extern volatile int g_audio_muted;                    /* xaudio2.c */
+            { extern volatile int g_audio_muted, g_audio_reopen;    /* xaudio2.c */
               if (xstate == XR_SESSION_STATE_STOPPING) g_audio_muted = 1;
-              else if (xstate == XR_SESSION_STATE_READY) g_audio_muted = 0; }
+              else if (xstate == XR_SESSION_STATE_READY) g_audio_muted = 0;
+              if (xstate == XR_SESSION_STATE_FOCUSED) g_audio_reopen = 1; }
             if (xstate == XR_SESSION_STATE_READY) {
                 XrSessionBeginInfo bi = { XR_TYPE_SESSION_BEGIN_INFO }; bi.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 if (xr_ok(pxrBeginSession(xs, &bi), "xrBeginSession")) { xrunning = 1; xr_refresh_rate(); xr_perf_levels(); }

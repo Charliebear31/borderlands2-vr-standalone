@@ -441,6 +441,13 @@ SO(ovr_GetInputState) {
                 static int said_p[16]; if (!said_p[i]++) host_log("ovr: scripted trigger at %.0f s", (double)at[i]);
             }
     }
+    /* which hand's trigger was pulled, and when (menu pointer reports, 2026-12-26) */
+    { static int down[2], said;
+      for (int h = 0; h < 2; h++) {
+          int now = g_touch.trigger[h] > (down[h] ? 0.3f : 0.6f);
+          if (now && !down[h] && said < 200) { said++; host_log("ovr: %s trigger pulled", h ? "right" : "left"); }
+          down[h] = now;
+      } }
     { static int said; if (said < 20 && (g_touch.buttons || g_touch.trigger[0] > 0.5f || g_touch.trigger[1] > 0.5f)) {
           said++; host_log("ovr: input type %x buttons %x touches %x trig %.2f/%.2f", type, g_touch.buttons, g_touch.touches,
                            (double)g_touch.trigger[0], (double)g_touch.trigger[1]); } }

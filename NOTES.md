@@ -708,4 +708,9 @@ crossing a host callback, SEH `__try` frames. `BL2VR_LOG_EH=1` logs each throw.
   cores. Same for Quest 3 users of the released APKs.
 - Quest 3 / 3S profile (BootActivity): render scale 0.9, outline 1.7, texture High, anisotropy 8,
   draw distance 1.0, texture pool 320; manifest trade_cpu_for_gpu_amount=1. Not yet measured.
-- To check: fov of the runtime's views against the hardcoded Quest 2 eye FOV (shims_ovr.c).
+- To check: fov of the runtime's views against the hardcoded Quest 2 eye FOV (shims_ovr.c).- Later on the 3S (2026-12-26): sound stayed muted after sleep (the stream reopened while hidden is
+  muted by appOps) -> reopen on FOCUSED, none while muted. Tunnel vision was still on (the ini binding
+  only acts on a left stick touch) -> PlayerController +0xd9a..+0xd9f cleared (script_patch.c). Dark
+  corners = the game's vr.HiddenAreaMask -> off. Laser changed hands with the natives locked -> the
+  virtuals +0xcd0/+0xcd8 locked too. Quest 3 at scale 0.9 ran the title scene at ~40 fps -> scale and
+  draw distance back to the Quest 2 values. None of these five checked in the headset yet.

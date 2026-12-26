@@ -299,8 +299,63 @@ static void ctl_strength(uint64_t ctl, float v) {
     union { float f; uint32_t u; } x = { v };
     M4(ctl + 0x70) = x.u; M4(ctl + 0x84) = x.u; M4(ctl + 0x88) = 0;
 }
+/* No tunnel vision, whatever the profile says (user 2026-12-26: off for everyone, also on a first
+ * start or a new save; the ini binding only acted once the left stick had been touched). The player
+ * controller keeps the profile's six settings in the bytes +0xd9a..+0xd9f (0 = off), written by
+ * SetTunnelVisionFromProfile (exec 0x141033fb0 -> 0x140f110c0); TriggerTunnelVision (0x140f11210)
+ * does nothing when +0xd9a is 0. They are cleared after the profile sets them and on every arm
+ * update. BL2VR_TUNNEL_VISION=1 keeps the game's. */
+static void tunnel_vision_off(uint64_t ctl) {
+    static int keep = -1;
+    if (keep < 0) { const char *e = getenv("BL2VR_TUNNEL_VISION"); keep = e && *e == '1'; }
+    if (keep || !ctl) return;
+    static int said;
+    for (int i = 0xd9a; i <= 0xd9f; i++) {
+        if (M1(ctl + i) && said < 6) { said++; host_log("tunnel vision: setting +%x was %u, now off", i, (unsigned)M1(ctl + i)); }
+        M1(ctl + i) = 0;
+    }
+}
+/* The laser still changed hands with the script natives locked (user 2026-12-26, Quest 3S): the
+ * natives only call the controller's virtuals SetLaserToHand_Left (vtable +0xcd0) / _Right (+0xcd8),
+ * and the game's own code calls those too. The other hand's virtual is answered by the chosen one. */
+static void laser_virtual_lock(uint64_t ctl) {
+    static int done;
+    if (done || !ctl) return;
+    const char *e = getenv("BL2VR_LASER_HAND");
+    if (e && !strcmp(e, "both")) { done = 1; return; }
+    uint64_t vt = M8(ctl), lf = vt ? M8(vt + 0xcd0) : 0, rf = vt ? M8(vt + 0xcd8) : 0;
+    if (!lf || !rf || lf == rf) return;
+    int left = e && !strcmp(e, "left");
+    GenFn keep = rt_find_fn(left ? lf : rf);
+    if (!keep) return;
+    rt_override(left ? rf : lf, keep);
+    done = 1;
+    host_log("laser: virtual %llx answered by %llx", (unsigned long long)(left ? rf : lf), (unsigned long long)(left ? lf : rf));
+}
+void f_141033fb0(Cpu *restrict c);
+void bl2vr_hook_141033fb0(Cpu *restrict c) {
+    uint64_t ctl = R8(0x8);
+    laser_virtual_lock(ctl);
+    f_141033fb0(c);
+    tunnel_vision_off(ctl);
+}
+
+/* The game blacks out the corners of each eye to save drawing (UE4's hidden area mask, cvar
+ * vr.HiddenAreaMask); its shape is for a Rift, and the Quest's lenses show the edges as dark circles
+ * (user 2026-12-26: never, for anyone). The renderer keeps its pointer to the cvar in a function
+ * static (0x141dd82c8, guard bit 0 of 0x141dd82d0) and draws the mask only if the pointer is set:
+ * marking it looked up, with no pointer, turns the mask off. BL2VR_HIDDEN_AREA=1 keeps it. */
+static void hidden_area_off(void) {
+    const char *e = getenv("BL2VR_HIDDEN_AREA");
+    if (e && *e == '1') return;
+    M8(0x141dd82c8ULL) = 0;
+    M4(0x141dd82d0ULL) = M4(0x141dd82d0ULL) | 1;
+    host_log("lens mask: vr.HiddenAreaMask off");
+}
+
 void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
-    static int state = -1;                                 /* -1 unknown, 0 off, 1 installed */
+    { uint64_t pawn = R8(0x8); if (pawn) { tunnel_vision_off(M8(pawn + 0xe28)); laser_virtual_lock(M8(pawn + 0xe28)); } }
+    static int state = -1;                                /* -1 unknown, 0 off, 1 installed */
     /* BL2VR_LEFT_ARM=1 is tests only: the placed hand looked broken (user 2026-12-10).
      * BL2VR_GUN_YAW (degrees, + = right, default 2, 0 = the game's own): the crosshair and the
      * bullets sit about 2 degrees right of the gun's sights (user 2026-12-19), so the gun model
@@ -357,6 +412,8 @@ void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
 void script_patches_start(void) {
     int any = 0;
     laser_hand_lock();
+    hidden_area_off();
+    rt_override(0x141033fb0ULL, bl2vr_hook_141033fb0);
     rt_override(0x140ef9b10ULL, bl2vr_hook_140ef9b10);
     rt_override(0x141041b20ULL, bl2vr_hook_141041b20);
     rt_override(0x140f4fcc0ULL, bl2vr_hook_140f4fcc0);
