@@ -414,12 +414,15 @@ static void hidden_area_off(void) {
 }
 
 /* The crosshair sits right of every gun (user 2026-12-26: move the crosshair, never the gun).
- * It is its own actor (Protea_3DReticle, vtable 14199ce80; its update, slot 0x3e8 = 0x1410719e0,
- * traces along the wand's rotation: component +0x238 pitch, +0x23c yaw; the owner pawn is at
- * +0x260 and its wand components at +0x18c8 / +0x18d0). So the wands are turned only while the
- * crosshair places itself, then put back: the gun and the hands never see it.
- * BL2VR_RETICLE_YAW / _PITCH or <files>/aim.txt "yaw pitch" (degrees, + = right / up). */
-void f_1410719e0(Cpu *restrict c);
+ * It is its own actor (Protea_3DReticle, vtable 14199ce80; update, slot 0x3e8 = 0x1410719e0). The
+ * update takes its direction from the view point, a weapon socket or a wand, depending on the gun
+ * (turning the wands alone moved nothing), and ends by storing the actor's Location (+0x98, floats
+ * X forward, Y right, Z up). So after it, the Location is turned about the hands (the owner pawn
+ * +0x260, wand components +0x18c8 / +0x18d0, their location +0x22c) and the actor's components
+ * are updated again (0x14038c360). BL2VR_RETICLE_YAW / _PITCH or <files>/aim.txt "yaw pitch"
+ * (degrees, + = right / up). */
+static float getfl(uint64_t a) { union { uint32_t u; float f; } v; v.u = M4(a); return v.f; }
+static void putfl(uint64_t a, float f) { union { uint32_t u; float f; } v; v.f = f; M4(a) = v.u; }void f_1410719e0(Cpu *restrict c);
 static void bl2vr_reticle(Cpu *restrict c) {
     static float ya, pa; static int init, said; static uint64_t next;
     if (!init) { const char *e = getenv("BL2VR_RETICLE_YAW"); ya = e ? (float)atof(e) : -2.f; e = getenv("BL2VR_RETICLE_PITCH"); pa = e ? (float)atof(e) : 0.f; init = 1; }
@@ -436,19 +439,27 @@ static void bl2vr_reticle(Cpu *restrict c) {
             }
         }
     }
-    const uint64_t self = R8(0x8), pawn = self ? M8(self + 0x260) : 0;
-    uint64_t wand[2] = { 0, 0 }; uint32_t pitch[2], yaw[2];
-    for (int i = 0; i < 2 && pawn; i++) {
-        wand[i] = M8(pawn + 0x18c8 + 8ull * i);
-        if (!wand[i]) continue;
-        pitch[i] = M4(wand[i] + 0x238); yaw[i] = M4(wand[i] + 0x23c);
-        M4(wand[i] + 0x238) = pitch[i] + (uint32_t)(int32_t)(pa * 65536.f / 360.f);
-        M4(wand[i] + 0x23c) = yaw[i] + (uint32_t)(int32_t)(ya * 65536.f / 360.f);
-    }
-    if (said < 4) { said++; host_log("aim: crosshair update, pawn %llx wands %llx %llx yaw %d %d", (unsigned long long)pawn,
-        (unsigned long long)wand[0], (unsigned long long)wand[1], wand[0] ? (int32_t)yaw[0] : 0, wand[1] ? (int32_t)yaw[1] : 0); }
+    const uint64_t self = R8(0x8);                         /* read before the call reuses the register */
     f_1410719e0(c);
-    for (int i = 0; i < 2; i++) if (wand[i]) { M4(wand[i] + 0x238) = pitch[i]; M4(wand[i] + 0x23c) = yaw[i]; }
+    const uint64_t pawn = self ? M8(self + 0x260) : 0;
+    const uint64_t w0 = pawn ? M8(pawn + 0x18c8) : 0, w1 = pawn ? M8(pawn + 0x18d0) : 0;
+    if (!w0 || !w1 || (ya == 0 && pa == 0)) return;
+    float loc[3], piv[3];
+    for (int k = 0; k < 3; k++) { loc[k] = getfl(self + 0x98 + 4ull * k); piv[k] = 0.5f * (getfl(w0 + 0x22c + 4ull * k) + getfl(w1 + 0x22c + 4ull * k)); }
+    /* a hidden crosshair keeps last frame's Location: never turn our own value again */
+    static uint64_t who[2]; static float put[2][3];
+    int i = who[0] == self ? 0 : who[1] == self ? 1 : !who[0] ? 0 : 1;
+    if (who[i] == self && loc[0] == put[i][0] && loc[1] == put[i][1] && loc[2] == put[i][2]) return;
+    float dx = loc[0] - piv[0], dy = loc[1] - piv[1], dz = loc[2] - piv[2];
+    float a = ya * 0.0174533f, cs = cosf(a), sn = sinf(a), flat = sqrtf(dx * dx + dy * dy);
+    put[i][0] = piv[0] + dx * cs - dy * sn;
+    put[i][1] = piv[1] + dx * sn + dy * cs;
+    put[i][2] = piv[2] + dz + flat * tanf(pa * 0.0174533f);
+    who[i] = self;
+    for (int k = 0; k < 3; k++) putfl(self + 0x98 + 4ull * k, put[i][k]);
+    if (said < 4) { said++; host_log("aim: crosshair moved, %.0f units away (%.1f %.1f %.1f -> %.1f %.1f)", (double)flat,
+        (double)loc[0], (double)loc[1], (double)loc[2], (double)put[i][0], (double)put[i][1]); }
+    guest_call(c, 0x14038c360ULL, 2, self, (uint64_t)1);
 }
 
 void bl2vr_hook_140f4fcc0(Cpu *restrict c) {
