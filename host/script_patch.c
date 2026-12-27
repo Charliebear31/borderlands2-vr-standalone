@@ -425,7 +425,7 @@ static float getfl(uint64_t a) { union { uint32_t u; float f; } v; v.u = M4(a); 
 static void putfl(uint64_t a, float f) { union { uint32_t u; float f; } v; v.f = f; M4(a) = v.u; }void f_1410719e0(Cpu *restrict c);
 static void bl2vr_reticle(Cpu *restrict c) {
     static float ya, pa; static int init, said; static uint64_t next;
-    if (!init) { const char *e = getenv("BL2VR_RETICLE_YAW"); ya = e ? (float)atof(e) : -2.f; e = getenv("BL2VR_RETICLE_PITCH"); pa = e ? (float)atof(e) : 0.f; init = 1; }
+    if (!init) { const char *e = getenv("BL2VR_RETICLE_YAW"); ya = e ? (float)atof(e) : -9.f; e = getenv("BL2VR_RETICLE_PITCH"); pa = e ? (float)atof(e) : 0.f; init = 1; }
     uint64_t now = host_time_ns();
     if (now >= next) {
         next = now + 1000000000ull;

@@ -37,7 +37,10 @@ Taken on a Quest 2 (left eye).
 - **Bullets go where you aim:** no random bullet spread (recoil stays)
 - **Tighter HUD:** the HUD sits closer to the middle of your view
 - **No tunnel vision:** the game's comfort effect that blacks out the edges of the view (when moving, turning, aiming or driving) is off
-- **Menu pointer:** stays on the right hand (the other trigger no longer pulls it over)
+- **Menu pointer:** moves to the hand whose trigger you pull
+- **Crosshair:** nudged left, toward the gun's sights
+- **Movement:** controls are always "Walk + Jump"
+- **Quest 3 / 3S:** sharper settings and sound that survives sleep
 
 These improvements are always on. Expect about 24-30 fps in a level on a Quest 2. The first launch takes longer; later launches reach the title menu in about 80 seconds. It's still a work in progress.
 
