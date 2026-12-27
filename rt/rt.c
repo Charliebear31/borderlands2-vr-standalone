@@ -30,16 +30,26 @@ static uint64_t hidx(uint64_t a) { return (a * 0x9E3779B97F4A7C15ULL) >> 20; }
 /* host replacements for guest functions reached by indirect / vtable calls (direct calls in the
  * generated code are redirected at build time, tools\build-gen.ps1). Set before guest threads
  * start; they win over the tables. The host function calls the generated f_X itself. */
-static FnEnt overrides[16]; static unsigned noverrides;
+static FnEnt overrides[32]; static unsigned noverrides;
+static unsigned override_gen;                              /* flushes the per-thread caches */
+/* Also called while guest threads run (the movement getter and FindSkelControl hooks are found at
+ * level load). The hash must not be rebuilt then: freeing it under other threads' lookups damaged
+ * the heap (crashes on loading a level, user 2026-12-26). A guest function is already in it, so
+ * only its pointer is stored. */
 void rt_override(uint64_t addr, GenFn fn) {
-    if (noverrides < 16) { overrides[noverrides].addr = addr; overrides[noverrides].fn = fn; noverrides++; hash_built_for = 0; }
+    if (noverrides >= 32) return;
+    overrides[noverrides].addr = addr; overrides[noverrides].fn = fn; noverrides++;
+    if (hash)
+        for (uint64_t j = hidx(addr) & hash_mask; hash[j].fn; j = (j + 1) & hash_mask)
+            if (hash[j].addr == addr) { __atomic_store_n(&hash[j].fn, fn, __ATOMIC_RELEASE); break; }
+    __atomic_add_fetch(&override_gen, 1, __ATOMIC_RELEASE);
 }
 static void hash_build(void) {
     table_counts[0] = gen_count;
     unsigned total = noverrides; for (unsigned i = 0; i < ntables; i++) total += table_counts[i];
     uint64_t size = 1; while (size < (uint64_t)total * 2) size <<= 1;
     FnEnt *h = calloc(size, sizeof *h);
-    for (unsigned k = 0; k < noverrides; k++) {
+    for (unsigned k = noverrides; k-- > 0;) {
         uint64_t j = hidx(overrides[k].addr) & (size - 1);
         while (h[j].fn && h[j].addr != overrides[k].addr) j = (j + 1) & (size - 1);
         if (!h[j].fn) h[j] = overrides[k];
@@ -68,8 +78,9 @@ static GenFn find_slow(uint64_t a) {
 static GenFn find_cached(Cpu *c, uint64_t a) {
     CpuExt *e = cpu_ext(c);
     unsigned i = (unsigned)((a >> 4) ^ (a >> 14)) & ((1u << CPU_EXT_FC_BITS) - 1);
-    if (e->fc[i].addr == a && e->fc_for == ntables && a) return (GenFn)e->fc[i].fn;
-    if (e->fc_for != ntables) { memset(e->fc, 0, sizeof e->fc); e->fc_for = ntables; }
+    const unsigned now = ntables + 256u * __atomic_load_n(&override_gen, __ATOMIC_ACQUIRE);
+    if (e->fc[i].addr == a && e->fc_for == now && a) return (GenFn)e->fc[i].fn;
+    if (e->fc_for != now) { memset(e->fc, 0, sizeof e->fc); e->fc_for = now; }
     GenFn f = find_slow(a);
     if (f) { e->fc[i].addr = a; e->fc[i].fn = (void *)f; }
     return f;
